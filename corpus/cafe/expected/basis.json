@@ -1,0 +1,1636 @@
+{
+  "view": {
+    "schema_version": 0,
+    "profile_id": "provisional.open-timeline/otio-profile@0",
+    "otio_version": "0.18.1",
+    "document_id": "doc/cafe-twice",
+    "title": "Café twice",
+    "clock": {
+      "fps": {
+        "num": "24",
+        "den": "1",
+        "unit": "frames_per_second"
+      },
+      "sample_rate": 48000
+    },
+    "definitions": [
+      {
+        "id": "cafe",
+        "revision": 7,
+        "members": [
+          {
+            "id": "A",
+            "locator": "media/cafe-a.mov",
+            "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
+            "frames": {
+              "num": "96",
+              "den": "1",
+              "unit": "frames"
+            }
+          }
+        ],
+        "body": {
+          "items": [
+            {
+              "item_id": "c1",
+              "kind": "clip",
+              "member": "A",
+              "in": {
+                "num": "0",
+                "den": "1",
+                "unit": "frames"
+              },
+              "duration": {
+                "num": "96",
+                "den": "1",
+                "unit": "frames"
+              },
+              "speed": {
+                "num": "1",
+                "den": "1",
+                "unit": "multiplier"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "cafe",
+        "revision": 8,
+        "members": [
+          {
+            "id": "B",
+            "locator": "media/cafe-b.mov",
+            "digest": "sha256:6e3f79c2d7d25e288528ab6e60c4b823ff33f8be77169e774db00cd17c7be329",
+            "frames": {
+              "num": "96",
+              "den": "1",
+              "unit": "frames"
+            }
+          }
+        ],
+        "body": {
+          "items": [
+            {
+              "item_id": "c1",
+              "kind": "clip",
+              "member": "B",
+              "in": {
+                "num": "0",
+                "den": "1",
+                "unit": "frames"
+              },
+              "duration": {
+                "num": "96",
+                "den": "1",
+                "unit": "frames"
+              },
+              "speed": {
+                "num": "1",
+                "den": "1",
+                "unit": "multiplier"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "score",
+        "revision": 1,
+        "members": [
+          {
+            "id": "S",
+            "locator": "media/score-s.wav",
+            "digest": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+            "samples": {
+              "num": "288000",
+              "den": "1",
+              "unit": "samples"
+            },
+            "sample_rate": 48000
+          }
+        ],
+        "body": {
+          "items": [
+            {
+              "item_id": "c1",
+              "kind": "clip",
+              "member": "S",
+              "in": {
+                "num": "0",
+                "den": "1",
+                "unit": "samples"
+              },
+              "duration": {
+                "num": "288000",
+                "den": "1",
+                "unit": "samples"
+              },
+              "speed": {
+                "num": "1",
+                "den": "1",
+                "unit": "multiplier"
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "defaults": [
+      {
+        "definition": "cafe",
+        "family": "picture",
+        "revision": 7,
+        "member": "A"
+      },
+      {
+        "definition": "score",
+        "family": "audio",
+        "revision": 1,
+        "member": "S"
+      }
+    ],
+    "film": {
+      "id": "C0",
+      "duration": {
+        "num": "144",
+        "den": "1",
+        "unit": "frames"
+      },
+      "tracks": [
+        {
+          "id": "picture",
+          "family": "picture",
+          "items": [
+            {
+              "item_id": "u1",
+              "kind": "use",
+              "name": "Café",
+              "definition": "cafe",
+              "in": {
+                "num": "24",
+                "den": "1",
+                "unit": "frames"
+              },
+              "duration": {
+                "num": "72",
+                "den": "1",
+                "unit": "frames"
+              },
+              "speed": {
+                "num": "1",
+                "den": "1",
+                "unit": "multiplier"
+              }
+            },
+            {
+              "item_id": "u2",
+              "kind": "use",
+              "name": "Café",
+              "definition": "cafe",
+              "in": {
+                "num": "24",
+                "den": "1",
+                "unit": "frames"
+              },
+              "duration": {
+                "num": "72",
+                "den": "1",
+                "unit": "frames"
+              },
+              "speed": {
+                "num": "1",
+                "den": "1",
+                "unit": "multiplier"
+              },
+              "note": "two visits",
+              "extensions": {
+                "vendor.extra": {
+                  "k": [
+                    0,
+                    false,
+                    "é"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "music",
+          "family": "audio",
+          "items": [
+            {
+              "item_id": "score",
+              "kind": "use",
+              "definition": "score",
+              "in": {
+                "num": "0",
+                "den": "1",
+                "unit": "samples"
+              },
+              "duration": {
+                "num": "288000",
+                "den": "1",
+                "unit": "samples"
+              },
+              "speed": {
+                "num": "1",
+                "den": "1",
+                "unit": "multiplier"
+              },
+              "effects": [
+                {
+                  "id": "gain-score",
+                  "kind": "gain",
+                  "family": "audio",
+                  "value": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "linear"
+                  },
+                  "enabled": true
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resolution": [
+    {
+      "placement": "C0/picture/u1",
+      "family": "picture",
+      "definition": "cafe",
+      "revision": 7,
+      "member": "A",
+      "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
+      "selection_source": "family-default",
+      "status": "resolved",
+      "source_range": {
+        "start": {
+          "num": "24",
+          "den": "1",
+          "unit": "frames"
+        },
+        "duration": {
+          "num": "72",
+          "den": "1",
+          "unit": "frames"
+        },
+        "unit": "frames"
+      }
+    },
+    {
+      "placement": "C0/picture/u2",
+      "family": "picture",
+      "definition": "cafe",
+      "revision": 7,
+      "member": "A",
+      "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
+      "selection_source": "family-default",
+      "status": "resolved",
+      "source_range": {
+        "start": {
+          "num": "24",
+          "den": "1",
+          "unit": "frames"
+        },
+        "duration": {
+          "num": "72",
+          "den": "1",
+          "unit": "frames"
+        },
+        "unit": "frames"
+      }
+    },
+    {
+      "placement": "C0/music/score",
+      "family": "audio",
+      "definition": "score",
+      "revision": 1,
+      "member": "S",
+      "digest": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "selection_source": "family-default",
+      "status": "resolved",
+      "source_range": {
+        "start": {
+          "num": "0",
+          "den": "1",
+          "unit": "samples"
+        },
+        "duration": {
+          "num": "288000",
+          "den": "1",
+          "unit": "samples"
+        },
+        "unit": "samples"
+      }
+    }
+  ],
+  "frames": {
+    "0": {
+      "placement": "C0/picture/u1",
+      "label": 24,
+      "rgb": [
+        25,
+        0,
+        0
+      ]
+    },
+    "1": {
+      "placement": "C0/picture/u1",
+      "label": 25,
+      "rgb": [
+        26,
+        0,
+        0
+      ]
+    },
+    "2": {
+      "placement": "C0/picture/u1",
+      "label": 26,
+      "rgb": [
+        27,
+        0,
+        0
+      ]
+    },
+    "3": {
+      "placement": "C0/picture/u1",
+      "label": 27,
+      "rgb": [
+        28,
+        0,
+        0
+      ]
+    },
+    "4": {
+      "placement": "C0/picture/u1",
+      "label": 28,
+      "rgb": [
+        29,
+        0,
+        0
+      ]
+    },
+    "5": {
+      "placement": "C0/picture/u1",
+      "label": 29,
+      "rgb": [
+        30,
+        0,
+        0
+      ]
+    },
+    "6": {
+      "placement": "C0/picture/u1",
+      "label": 30,
+      "rgb": [
+        31,
+        0,
+        0
+      ]
+    },
+    "7": {
+      "placement": "C0/picture/u1",
+      "label": 31,
+      "rgb": [
+        32,
+        0,
+        0
+      ]
+    },
+    "8": {
+      "placement": "C0/picture/u1",
+      "label": 32,
+      "rgb": [
+        33,
+        0,
+        0
+      ]
+    },
+    "9": {
+      "placement": "C0/picture/u1",
+      "label": 33,
+      "rgb": [
+        34,
+        0,
+        0
+      ]
+    },
+    "10": {
+      "placement": "C0/picture/u1",
+      "label": 34,
+      "rgb": [
+        35,
+        0,
+        0
+      ]
+    },
+    "11": {
+      "placement": "C0/picture/u1",
+      "label": 35,
+      "rgb": [
+        36,
+        0,
+        0
+      ]
+    },
+    "12": {
+      "placement": "C0/picture/u1",
+      "label": 36,
+      "rgb": [
+        37,
+        0,
+        0
+      ]
+    },
+    "13": {
+      "placement": "C0/picture/u1",
+      "label": 37,
+      "rgb": [
+        38,
+        0,
+        0
+      ]
+    },
+    "14": {
+      "placement": "C0/picture/u1",
+      "label": 38,
+      "rgb": [
+        39,
+        0,
+        0
+      ]
+    },
+    "15": {
+      "placement": "C0/picture/u1",
+      "label": 39,
+      "rgb": [
+        40,
+        0,
+        0
+      ]
+    },
+    "16": {
+      "placement": "C0/picture/u1",
+      "label": 40,
+      "rgb": [
+        41,
+        0,
+        0
+      ]
+    },
+    "17": {
+      "placement": "C0/picture/u1",
+      "label": 41,
+      "rgb": [
+        42,
+        0,
+        0
+      ]
+    },
+    "18": {
+      "placement": "C0/picture/u1",
+      "label": 42,
+      "rgb": [
+        43,
+        0,
+        0
+      ]
+    },
+    "19": {
+      "placement": "C0/picture/u1",
+      "label": 43,
+      "rgb": [
+        44,
+        0,
+        0
+      ]
+    },
+    "20": {
+      "placement": "C0/picture/u1",
+      "label": 44,
+      "rgb": [
+        45,
+        0,
+        0
+      ]
+    },
+    "21": {
+      "placement": "C0/picture/u1",
+      "label": 45,
+      "rgb": [
+        46,
+        0,
+        0
+      ]
+    },
+    "22": {
+      "placement": "C0/picture/u1",
+      "label": 46,
+      "rgb": [
+        47,
+        0,
+        0
+      ]
+    },
+    "23": {
+      "placement": "C0/picture/u1",
+      "label": 47,
+      "rgb": [
+        48,
+        0,
+        0
+      ]
+    },
+    "24": {
+      "placement": "C0/picture/u1",
+      "label": 48,
+      "rgb": [
+        49,
+        0,
+        0
+      ]
+    },
+    "25": {
+      "placement": "C0/picture/u1",
+      "label": 49,
+      "rgb": [
+        50,
+        0,
+        0
+      ]
+    },
+    "26": {
+      "placement": "C0/picture/u1",
+      "label": 50,
+      "rgb": [
+        51,
+        0,
+        0
+      ]
+    },
+    "27": {
+      "placement": "C0/picture/u1",
+      "label": 51,
+      "rgb": [
+        52,
+        0,
+        0
+      ]
+    },
+    "28": {
+      "placement": "C0/picture/u1",
+      "label": 52,
+      "rgb": [
+        53,
+        0,
+        0
+      ]
+    },
+    "29": {
+      "placement": "C0/picture/u1",
+      "label": 53,
+      "rgb": [
+        54,
+        0,
+        0
+      ]
+    },
+    "30": {
+      "placement": "C0/picture/u1",
+      "label": 54,
+      "rgb": [
+        55,
+        0,
+        0
+      ]
+    },
+    "31": {
+      "placement": "C0/picture/u1",
+      "label": 55,
+      "rgb": [
+        56,
+        0,
+        0
+      ]
+    },
+    "32": {
+      "placement": "C0/picture/u1",
+      "label": 56,
+      "rgb": [
+        57,
+        0,
+        0
+      ]
+    },
+    "33": {
+      "placement": "C0/picture/u1",
+      "label": 57,
+      "rgb": [
+        58,
+        0,
+        0
+      ]
+    },
+    "34": {
+      "placement": "C0/picture/u1",
+      "label": 58,
+      "rgb": [
+        59,
+        0,
+        0
+      ]
+    },
+    "35": {
+      "placement": "C0/picture/u1",
+      "label": 59,
+      "rgb": [
+        60,
+        0,
+        0
+      ]
+    },
+    "36": {
+      "placement": "C0/picture/u1",
+      "label": 60,
+      "rgb": [
+        61,
+        0,
+        0
+      ]
+    },
+    "37": {
+      "placement": "C0/picture/u1",
+      "label": 61,
+      "rgb": [
+        62,
+        0,
+        0
+      ]
+    },
+    "38": {
+      "placement": "C0/picture/u1",
+      "label": 62,
+      "rgb": [
+        63,
+        0,
+        0
+      ]
+    },
+    "39": {
+      "placement": "C0/picture/u1",
+      "label": 63,
+      "rgb": [
+        64,
+        0,
+        0
+      ]
+    },
+    "40": {
+      "placement": "C0/picture/u1",
+      "label": 64,
+      "rgb": [
+        65,
+        0,
+        0
+      ]
+    },
+    "41": {
+      "placement": "C0/picture/u1",
+      "label": 65,
+      "rgb": [
+        66,
+        0,
+        0
+      ]
+    },
+    "42": {
+      "placement": "C0/picture/u1",
+      "label": 66,
+      "rgb": [
+        67,
+        0,
+        0
+      ]
+    },
+    "43": {
+      "placement": "C0/picture/u1",
+      "label": 67,
+      "rgb": [
+        68,
+        0,
+        0
+      ]
+    },
+    "44": {
+      "placement": "C0/picture/u1",
+      "label": 68,
+      "rgb": [
+        69,
+        0,
+        0
+      ]
+    },
+    "45": {
+      "placement": "C0/picture/u1",
+      "label": 69,
+      "rgb": [
+        70,
+        0,
+        0
+      ]
+    },
+    "46": {
+      "placement": "C0/picture/u1",
+      "label": 70,
+      "rgb": [
+        71,
+        0,
+        0
+      ]
+    },
+    "47": {
+      "placement": "C0/picture/u1",
+      "label": 71,
+      "rgb": [
+        72,
+        0,
+        0
+      ]
+    },
+    "48": {
+      "placement": "C0/picture/u1",
+      "label": 72,
+      "rgb": [
+        73,
+        0,
+        0
+      ]
+    },
+    "49": {
+      "placement": "C0/picture/u1",
+      "label": 73,
+      "rgb": [
+        74,
+        0,
+        0
+      ]
+    },
+    "50": {
+      "placement": "C0/picture/u1",
+      "label": 74,
+      "rgb": [
+        75,
+        0,
+        0
+      ]
+    },
+    "51": {
+      "placement": "C0/picture/u1",
+      "label": 75,
+      "rgb": [
+        76,
+        0,
+        0
+      ]
+    },
+    "52": {
+      "placement": "C0/picture/u1",
+      "label": 76,
+      "rgb": [
+        77,
+        0,
+        0
+      ]
+    },
+    "53": {
+      "placement": "C0/picture/u1",
+      "label": 77,
+      "rgb": [
+        78,
+        0,
+        0
+      ]
+    },
+    "54": {
+      "placement": "C0/picture/u1",
+      "label": 78,
+      "rgb": [
+        79,
+        0,
+        0
+      ]
+    },
+    "55": {
+      "placement": "C0/picture/u1",
+      "label": 79,
+      "rgb": [
+        80,
+        0,
+        0
+      ]
+    },
+    "56": {
+      "placement": "C0/picture/u1",
+      "label": 80,
+      "rgb": [
+        81,
+        0,
+        0
+      ]
+    },
+    "57": {
+      "placement": "C0/picture/u1",
+      "label": 81,
+      "rgb": [
+        82,
+        0,
+        0
+      ]
+    },
+    "58": {
+      "placement": "C0/picture/u1",
+      "label": 82,
+      "rgb": [
+        83,
+        0,
+        0
+      ]
+    },
+    "59": {
+      "placement": "C0/picture/u1",
+      "label": 83,
+      "rgb": [
+        84,
+        0,
+        0
+      ]
+    },
+    "60": {
+      "placement": "C0/picture/u1",
+      "label": 84,
+      "rgb": [
+        85,
+        0,
+        0
+      ]
+    },
+    "61": {
+      "placement": "C0/picture/u1",
+      "label": 85,
+      "rgb": [
+        86,
+        0,
+        0
+      ]
+    },
+    "62": {
+      "placement": "C0/picture/u1",
+      "label": 86,
+      "rgb": [
+        87,
+        0,
+        0
+      ]
+    },
+    "63": {
+      "placement": "C0/picture/u1",
+      "label": 87,
+      "rgb": [
+        88,
+        0,
+        0
+      ]
+    },
+    "64": {
+      "placement": "C0/picture/u1",
+      "label": 88,
+      "rgb": [
+        89,
+        0,
+        0
+      ]
+    },
+    "65": {
+      "placement": "C0/picture/u1",
+      "label": 89,
+      "rgb": [
+        90,
+        0,
+        0
+      ]
+    },
+    "66": {
+      "placement": "C0/picture/u1",
+      "label": 90,
+      "rgb": [
+        91,
+        0,
+        0
+      ]
+    },
+    "67": {
+      "placement": "C0/picture/u1",
+      "label": 91,
+      "rgb": [
+        92,
+        0,
+        0
+      ]
+    },
+    "68": {
+      "placement": "C0/picture/u1",
+      "label": 92,
+      "rgb": [
+        93,
+        0,
+        0
+      ]
+    },
+    "69": {
+      "placement": "C0/picture/u1",
+      "label": 93,
+      "rgb": [
+        94,
+        0,
+        0
+      ]
+    },
+    "70": {
+      "placement": "C0/picture/u1",
+      "label": 94,
+      "rgb": [
+        95,
+        0,
+        0
+      ]
+    },
+    "71": {
+      "placement": "C0/picture/u1",
+      "label": 95,
+      "rgb": [
+        96,
+        0,
+        0
+      ]
+    },
+    "72": {
+      "placement": "C0/picture/u2",
+      "label": 24,
+      "rgb": [
+        25,
+        0,
+        0
+      ]
+    },
+    "73": {
+      "placement": "C0/picture/u2",
+      "label": 25,
+      "rgb": [
+        26,
+        0,
+        0
+      ]
+    },
+    "74": {
+      "placement": "C0/picture/u2",
+      "label": 26,
+      "rgb": [
+        27,
+        0,
+        0
+      ]
+    },
+    "75": {
+      "placement": "C0/picture/u2",
+      "label": 27,
+      "rgb": [
+        28,
+        0,
+        0
+      ]
+    },
+    "76": {
+      "placement": "C0/picture/u2",
+      "label": 28,
+      "rgb": [
+        29,
+        0,
+        0
+      ]
+    },
+    "77": {
+      "placement": "C0/picture/u2",
+      "label": 29,
+      "rgb": [
+        30,
+        0,
+        0
+      ]
+    },
+    "78": {
+      "placement": "C0/picture/u2",
+      "label": 30,
+      "rgb": [
+        31,
+        0,
+        0
+      ]
+    },
+    "79": {
+      "placement": "C0/picture/u2",
+      "label": 31,
+      "rgb": [
+        32,
+        0,
+        0
+      ]
+    },
+    "80": {
+      "placement": "C0/picture/u2",
+      "label": 32,
+      "rgb": [
+        33,
+        0,
+        0
+      ]
+    },
+    "81": {
+      "placement": "C0/picture/u2",
+      "label": 33,
+      "rgb": [
+        34,
+        0,
+        0
+      ]
+    },
+    "82": {
+      "placement": "C0/picture/u2",
+      "label": 34,
+      "rgb": [
+        35,
+        0,
+        0
+      ]
+    },
+    "83": {
+      "placement": "C0/picture/u2",
+      "label": 35,
+      "rgb": [
+        36,
+        0,
+        0
+      ]
+    },
+    "84": {
+      "placement": "C0/picture/u2",
+      "label": 36,
+      "rgb": [
+        37,
+        0,
+        0
+      ]
+    },
+    "85": {
+      "placement": "C0/picture/u2",
+      "label": 37,
+      "rgb": [
+        38,
+        0,
+        0
+      ]
+    },
+    "86": {
+      "placement": "C0/picture/u2",
+      "label": 38,
+      "rgb": [
+        39,
+        0,
+        0
+      ]
+    },
+    "87": {
+      "placement": "C0/picture/u2",
+      "label": 39,
+      "rgb": [
+        40,
+        0,
+        0
+      ]
+    },
+    "88": {
+      "placement": "C0/picture/u2",
+      "label": 40,
+      "rgb": [
+        41,
+        0,
+        0
+      ]
+    },
+    "89": {
+      "placement": "C0/picture/u2",
+      "label": 41,
+      "rgb": [
+        42,
+        0,
+        0
+      ]
+    },
+    "90": {
+      "placement": "C0/picture/u2",
+      "label": 42,
+      "rgb": [
+        43,
+        0,
+        0
+      ]
+    },
+    "91": {
+      "placement": "C0/picture/u2",
+      "label": 43,
+      "rgb": [
+        44,
+        0,
+        0
+      ]
+    },
+    "92": {
+      "placement": "C0/picture/u2",
+      "label": 44,
+      "rgb": [
+        45,
+        0,
+        0
+      ]
+    },
+    "93": {
+      "placement": "C0/picture/u2",
+      "label": 45,
+      "rgb": [
+        46,
+        0,
+        0
+      ]
+    },
+    "94": {
+      "placement": "C0/picture/u2",
+      "label": 46,
+      "rgb": [
+        47,
+        0,
+        0
+      ]
+    },
+    "95": {
+      "placement": "C0/picture/u2",
+      "label": 47,
+      "rgb": [
+        48,
+        0,
+        0
+      ]
+    },
+    "96": {
+      "placement": "C0/picture/u2",
+      "label": 48,
+      "rgb": [
+        49,
+        0,
+        0
+      ]
+    },
+    "97": {
+      "placement": "C0/picture/u2",
+      "label": 49,
+      "rgb": [
+        50,
+        0,
+        0
+      ]
+    },
+    "98": {
+      "placement": "C0/picture/u2",
+      "label": 50,
+      "rgb": [
+        51,
+        0,
+        0
+      ]
+    },
+    "99": {
+      "placement": "C0/picture/u2",
+      "label": 51,
+      "rgb": [
+        52,
+        0,
+        0
+      ]
+    },
+    "100": {
+      "placement": "C0/picture/u2",
+      "label": 52,
+      "rgb": [
+        53,
+        0,
+        0
+      ]
+    },
+    "101": {
+      "placement": "C0/picture/u2",
+      "label": 53,
+      "rgb": [
+        54,
+        0,
+        0
+      ]
+    },
+    "102": {
+      "placement": "C0/picture/u2",
+      "label": 54,
+      "rgb": [
+        55,
+        0,
+        0
+      ]
+    },
+    "103": {
+      "placement": "C0/picture/u2",
+      "label": 55,
+      "rgb": [
+        56,
+        0,
+        0
+      ]
+    },
+    "104": {
+      "placement": "C0/picture/u2",
+      "label": 56,
+      "rgb": [
+        57,
+        0,
+        0
+      ]
+    },
+    "105": {
+      "placement": "C0/picture/u2",
+      "label": 57,
+      "rgb": [
+        58,
+        0,
+        0
+      ]
+    },
+    "106": {
+      "placement": "C0/picture/u2",
+      "label": 58,
+      "rgb": [
+        59,
+        0,
+        0
+      ]
+    },
+    "107": {
+      "placement": "C0/picture/u2",
+      "label": 59,
+      "rgb": [
+        60,
+        0,
+        0
+      ]
+    },
+    "108": {
+      "placement": "C0/picture/u2",
+      "label": 60,
+      "rgb": [
+        61,
+        0,
+        0
+      ]
+    },
+    "109": {
+      "placement": "C0/picture/u2",
+      "label": 61,
+      "rgb": [
+        62,
+        0,
+        0
+      ]
+    },
+    "110": {
+      "placement": "C0/picture/u2",
+      "label": 62,
+      "rgb": [
+        63,
+        0,
+        0
+      ]
+    },
+    "111": {
+      "placement": "C0/picture/u2",
+      "label": 63,
+      "rgb": [
+        64,
+        0,
+        0
+      ]
+    },
+    "112": {
+      "placement": "C0/picture/u2",
+      "label": 64,
+      "rgb": [
+        65,
+        0,
+        0
+      ]
+    },
+    "113": {
+      "placement": "C0/picture/u2",
+      "label": 65,
+      "rgb": [
+        66,
+        0,
+        0
+      ]
+    },
+    "114": {
+      "placement": "C0/picture/u2",
+      "label": 66,
+      "rgb": [
+        67,
+        0,
+        0
+      ]
+    },
+    "115": {
+      "placement": "C0/picture/u2",
+      "label": 67,
+      "rgb": [
+        68,
+        0,
+        0
+      ]
+    },
+    "116": {
+      "placement": "C0/picture/u2",
+      "label": 68,
+      "rgb": [
+        69,
+        0,
+        0
+      ]
+    },
+    "117": {
+      "placement": "C0/picture/u2",
+      "label": 69,
+      "rgb": [
+        70,
+        0,
+        0
+      ]
+    },
+    "118": {
+      "placement": "C0/picture/u2",
+      "label": 70,
+      "rgb": [
+        71,
+        0,
+        0
+      ]
+    },
+    "119": {
+      "placement": "C0/picture/u2",
+      "label": 71,
+      "rgb": [
+        72,
+        0,
+        0
+      ]
+    },
+    "120": {
+      "placement": "C0/picture/u2",
+      "label": 72,
+      "rgb": [
+        73,
+        0,
+        0
+      ]
+    },
+    "121": {
+      "placement": "C0/picture/u2",
+      "label": 73,
+      "rgb": [
+        74,
+        0,
+        0
+      ]
+    },
+    "122": {
+      "placement": "C0/picture/u2",
+      "label": 74,
+      "rgb": [
+        75,
+        0,
+        0
+      ]
+    },
+    "123": {
+      "placement": "C0/picture/u2",
+      "label": 75,
+      "rgb": [
+        76,
+        0,
+        0
+      ]
+    },
+    "124": {
+      "placement": "C0/picture/u2",
+      "label": 76,
+      "rgb": [
+        77,
+        0,
+        0
+      ]
+    },
+    "125": {
+      "placement": "C0/picture/u2",
+      "label": 77,
+      "rgb": [
+        78,
+        0,
+        0
+      ]
+    },
+    "126": {
+      "placement": "C0/picture/u2",
+      "label": 78,
+      "rgb": [
+        79,
+        0,
+        0
+      ]
+    },
+    "127": {
+      "placement": "C0/picture/u2",
+      "label": 79,
+      "rgb": [
+        80,
+        0,
+        0
+      ]
+    },
+    "128": {
+      "placement": "C0/picture/u2",
+      "label": 80,
+      "rgb": [
+        81,
+        0,
+        0
+      ]
+    },
+    "129": {
+      "placement": "C0/picture/u2",
+      "label": 81,
+      "rgb": [
+        82,
+        0,
+        0
+      ]
+    },
+    "130": {
+      "placement": "C0/picture/u2",
+      "label": 82,
+      "rgb": [
+        83,
+        0,
+        0
+      ]
+    },
+    "131": {
+      "placement": "C0/picture/u2",
+      "label": 83,
+      "rgb": [
+        84,
+        0,
+        0
+      ]
+    },
+    "132": {
+      "placement": "C0/picture/u2",
+      "label": 84,
+      "rgb": [
+        85,
+        0,
+        0
+      ]
+    },
+    "133": {
+      "placement": "C0/picture/u2",
+      "label": 85,
+      "rgb": [
+        86,
+        0,
+        0
+      ]
+    },
+    "134": {
+      "placement": "C0/picture/u2",
+      "label": 86,
+      "rgb": [
+        87,
+        0,
+        0
+      ]
+    },
+    "135": {
+      "placement": "C0/picture/u2",
+      "label": 87,
+      "rgb": [
+        88,
+        0,
+        0
+      ]
+    },
+    "136": {
+      "placement": "C0/picture/u2",
+      "label": 88,
+      "rgb": [
+        89,
+        0,
+        0
+      ]
+    },
+    "137": {
+      "placement": "C0/picture/u2",
+      "label": 89,
+      "rgb": [
+        90,
+        0,
+        0
+      ]
+    },
+    "138": {
+      "placement": "C0/picture/u2",
+      "label": 90,
+      "rgb": [
+        91,
+        0,
+        0
+      ]
+    },
+    "139": {
+      "placement": "C0/picture/u2",
+      "label": 91,
+      "rgb": [
+        92,
+        0,
+        0
+      ]
+    },
+    "140": {
+      "placement": "C0/picture/u2",
+      "label": 92,
+      "rgb": [
+        93,
+        0,
+        0
+      ]
+    },
+    "141": {
+      "placement": "C0/picture/u2",
+      "label": 93,
+      "rgb": [
+        94,
+        0,
+        0
+      ]
+    },
+    "142": {
+      "placement": "C0/picture/u2",
+      "label": 94,
+      "rgb": [
+        95,
+        0,
+        0
+      ]
+    },
+    "143": {
+      "placement": "C0/picture/u2",
+      "label": 95,
+      "rgb": [
+        96,
+        0,
+        0
+      ]
+    }
+  },
+  "pcm": {
+    "samples_per_channel": 288000,
+    "left_sha256": "sha256:f4593525c2b9aacd1fdcb80a29726a00d9a049389f07c36bf773dee97c183356",
+    "right_sha256": "sha256:9a79072744bf4b0e9573f0315b49aeba3e00a2c618e64aff53955e3f01187cfa",
+    "stereo_sha256": "sha256:f24419f0892a341c2f7ae975289902ab1f08abc823a4e7581fa9d4354643ad18"
+  }
+}
