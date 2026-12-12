@@ -5,6 +5,8 @@ The range is half-open in film frames.  Output frames are numbered
 ``frame_000000.ppm`` (absolute film frame, zero padded) and the mixed
 soundtrack is ``audio.wav``, both written only after every required
 placement for the range has resolved, verified and composed in memory.
+The output directory must not exist or must be empty; a nonempty
+directory is refused before anything is written or deleted.
 
 Local media formats (the only formats this renderer reads):
 
@@ -61,8 +63,8 @@ _KNOWN_CODES = {
     "AMBIGUOUS_TARGET", "CONFLICTING_SELECTION", "DEFINITION_CONFLICT",
     "DIGEST_MISMATCH", "DUPLICATE_ID", "EXECUTION_DENIED",
     "INVALID_RANGE", "INVALID_SCHEMA", "INVALID_TIME", "MISSING_DIGEST",
-    "MISSING_MEDIA", "NESTING_TOO_DEEP", "PRESERVATION_REQUIRED",
-    "RANGE_EXCEEDS_MEMBER", "REFERENCE_CYCLE", "STALE_BASIS",
+    "MISSING_MEDIA", "NESTING_TOO_DEEP", "OUTPUT_EXISTS",
+    "PRESERVATION_REQUIRED", "RANGE_EXCEEDS_MEMBER", "REFERENCE_CYCLE", "STALE_BASIS",
     "UNRESOLVED", "UNSUPPORTED_EFFECT", "UNSUPPORTED_PRODUCER",
     "UNSUPPORTED_SEEK",
 }
@@ -81,6 +83,26 @@ class RenderError(ValueError):
 
 def _fail(code, message):
     raise RenderError(code, message)
+
+
+def _object_without_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key!r}")
+        result[key] = value
+    return result
+
+
+def _reject_nonfinite_constant(text):
+    raise ValueError(f"non-finite JSON number {text!r}")
+
+
+def _parse_finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON number {text!r}")
+    return value
 
 
 def parse_range(text):
@@ -233,19 +255,24 @@ def _gain(effects, family, where):
     return gain
 
 
+_PRODUCER_KEY = "vendor.producer"
+
+
 def _check_producer_claims(objects, where):
+    # Only the exact vendor.producer entry carrying an explicit boolean
+    # ``required: true`` is a required claim (Sections 9-10).  Optional
+    # data under any other name, or without that boolean, is preserved
+    # extension data and never blocks a render.
     for obj in objects:
         if not isinstance(obj, dict):
             continue
         extensions = obj.get("extensions")
         if not isinstance(extensions, dict):
             continue
-        for key in extensions:
-            lowered = str(key).lower()
-            if lowered == "producer" or lowered.endswith(".producer") \
-                    or ".producer." in lowered:
-                _fail("UNSUPPORTED_PRODUCER",
-                      f"{where}: producer claim {key!r} is unsupported")
+        claim = extensions.get(_PRODUCER_KEY)
+        if isinstance(claim, dict) and claim.get("required") is True:
+            _fail("UNSUPPORTED_PRODUCER",
+                  f"{where}: producer claim {_PRODUCER_KEY!r} is unsupported")
 
 
 def _fallback_picture_dims(document, root):
@@ -296,13 +323,23 @@ def render_document(document_path, out_dir, frame_range=None):
     Returns a summary dict.  Raises :class:`RenderError` before writing
     anything when required media or operations are unsupported.
     """
+    out_path = Path(out_dir)
+    if out_path.exists():
+        if not out_path.is_dir():
+            _fail("OUTPUT_EXISTS", f"output {str(out_path)!r} is not a directory")
+        if any(out_path.iterdir()):
+            _fail("OUTPUT_EXISTS",
+                  f"output directory {str(out_path)!r} is not empty")
     path = Path(document_path)
     if not path.is_file():
         _fail("MISSING_MEDIA", f"document {str(path)!r} does not exist")
     root = path.resolve().parent
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raw = json.loads(path.read_text(encoding="utf-8"),
+                         object_pairs_hook=_object_without_duplicate_keys,
+                         parse_constant=_reject_nonfinite_constant,
+                         parse_float=_parse_finite_float)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         _fail("INVALID_SCHEMA", f"cannot read document JSON: {exc}")
     if not isinstance(raw, dict):
         _fail("INVALID_SCHEMA", "document must be a JSON object")
@@ -412,12 +449,17 @@ def render_document(document_path, out_dir, frame_range=None):
             composition = _wrap_clock_errors(
                 lambda p=placement, rd=raw_definition, ew=extent_wire:
                 clock.compose(p, rd["body"], ew))
+            raw_use = next(
+                (item for item in raw_track["items"]
+                 if item["item_id"] == placement.item_id), None)
             _check_producer_claims(
-                [raw_track, raw_definition, raw_member], path_name)
+                [raw_track, raw_use, raw_definition], path_name)
             use_gain = _gain(identity_placement.use.effects, family, path_name)
             _kind, media_info, media = load_member(resolution, path_name)
             clips = {item.item_id: item for item in definition.body.items
                      if item.kind == "clip"}
+            raw_clips = {item["item_id"]: item
+                         for item in raw_definition["body"]["items"]}
             for segment in composition.segments:
                 if not segment.output:
                     continue
@@ -426,6 +468,9 @@ def render_document(document_path, out_dir, frame_range=None):
                 inter_hi = min(seg_hi, request_hi)
                 if inter_hi <= inter_lo:
                     continue
+                _check_producer_claims(
+                    [raw_clips.get(segment.clip_id)],
+                    f"{path_name}/{segment.clip_id}")
                 clip = clips.get(segment.clip_id)
                 clip_gain = _gain(
                     clip.effects if clip is not None else ABSENT,
@@ -465,13 +510,7 @@ def render_document(document_path, out_dir, frame_range=None):
     frames = [frame if frame is not None else black for frame in picture_out]
     clipped = [max(-32768, min(32767, value)) for value in audio_mix]
 
-    out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
-    for stale in out_path.glob("frame_*.ppm"):
-        stale.unlink()
-    stale_audio = out_path / "audio.wav"
-    if stale_audio.exists():
-        stale_audio.unlink()
     written = []
     header = f"P6\n{width} {height}\n255\n".encode("ascii")
     for offset, frame in enumerate(frames):

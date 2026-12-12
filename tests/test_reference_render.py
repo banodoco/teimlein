@@ -393,3 +393,134 @@ def test_unresolved_placement_refused_before_output(tmp_path):
 
     doc = write_document(tmp_path, "basis", mutate=mutate)
     assert_refused_without_output(tmp_path, doc, "UNRESOLVED")
+
+
+# ---------------------------------------------------------------------------
+# Correction cases: output safety, required claims, strict JSON
+# ---------------------------------------------------------------------------
+
+def assert_no_output(out):
+    assert not out.exists() or not list(out.iterdir())
+
+
+def assert_refused(doc, out, code, frame_range=(0, FILM_FRAMES)):
+    with pytest.raises(RenderError) as caught:
+        render_document(doc, out, frame_range)
+    assert caught.value.code == code
+    assert_no_output(out)
+
+
+def test_nonempty_output_directory_refused_and_preserved(tmp_path):
+    doc = write_document(tmp_path, "basis")
+    out = tmp_path / "out"
+    out.mkdir()
+    mine = out / "frame_mine.ppm"
+    mine.write_bytes(b"not a rendered frame")
+    note = out / "keep.txt"
+    note.write_text("keep me", encoding="utf-8")
+    with pytest.raises(RenderError) as caught:
+        render_document(doc, out, (0, 1))
+    assert caught.value.code == "OUTPUT_EXISTS"
+    assert mine.read_bytes() == b"not a rendered frame"
+    assert note.read_text(encoding="utf-8") == "keep me"
+    assert sorted(p.name for p in out.iterdir()) == ["frame_mine.ppm", "keep.txt"]
+    assert main([str(doc), "--range", "0..1", "--out", str(out)]) == 1
+    assert mine.read_bytes() == b"not a rendered frame"
+    assert sorted(p.name for p in out.iterdir()) == ["frame_mine.ppm", "keep.txt"]
+
+
+def test_empty_existing_output_directory_renders(tmp_path):
+    doc = write_document(tmp_path, "basis")
+    out = tmp_path / "out"
+    out.mkdir()
+    assert main([str(doc), "--range", "0..1", "--out", str(out)]) == 0
+    assert_frame(out / "frame_000000.ppm", expected_basis_rgb(0))
+    assert_audio(out / "audio.wav", 0, SAMPLES_PER_FRAME)
+
+
+def _producer_claim(raw, where):
+    claim = {"vendor.producer": {"required": True}}
+    if where == "film":
+        raw["film"]["extensions"] = claim
+    elif where == "track":
+        raw["film"]["tracks"][1]["extensions"] = claim
+    elif where == "use":
+        raw["film"]["tracks"][0]["items"][0]["extensions"] = claim
+    elif where == "clip":
+        raw["definitions"][0]["body"]["items"][0]["extensions"] = claim
+    elif where == "definition":
+        raw["definitions"][0]["extensions"] = claim
+
+
+@pytest.mark.parametrize("where", ["film", "track", "use", "clip", "definition"])
+def test_required_producer_claim_refused_before_output(tmp_path, where):
+    doc = write_document(tmp_path, "basis",
+                         mutate=lambda raw: _producer_claim(raw, where))
+    assert_refused(doc, tmp_path / "refused-out", "UNSUPPORTED_PRODUCER")
+
+
+def test_optional_producer_data_renders(tmp_path):
+    def mutate(raw):
+        raw["film"]["tracks"][0]["items"][0]["extensions"] = {
+            "vendor.producer": {"required": False},
+            "vendor.extra": {"required": True},
+            "vendor.producer-notes": {"required": True},
+        }
+        raw["definitions"][0]["body"]["items"][0]["extensions"] = {
+            "vendor.producer": {"required": "true"},
+        }
+
+    doc = write_document(tmp_path, "basis", mutate=mutate)
+    out = tmp_path / "out"
+    assert main([str(doc), "--range", "0..2", "--out", str(out)]) == 0
+    assert_frame(out / "frame_000000.ppm", expected_basis_rgb(0))
+    assert_frame(out / "frame_000001.ppm", expected_basis_rgb(1))
+    assert_audio(out / "audio.wav", 0, 2 * SAMPLES_PER_FRAME)
+
+    sub = tmp_path / "int-required"
+    doc2 = write_document(
+        sub, "basis",
+        mutate=lambda raw: raw["film"]["tracks"][0]["items"][0]
+        .update({"extensions": {"vendor.producer": {"required": 1}}}))
+    out2 = sub / "out"
+    assert main([str(doc2), "--range", "0..1", "--out", str(out2)]) == 0
+    assert_frame(out2 / "frame_000000.ppm", expected_basis_rgb(0))
+
+
+def test_duplicate_json_keys_refused_before_output(tmp_path):
+    doc = write_document(tmp_path, "basis")
+    text = doc.read_text(encoding="utf-8")
+    needle = '"document_id": "doc/cafe-twice"'
+    assert needle in text
+    doc.write_text(text.replace(
+        needle, needle + ', "document_id": "doc/cafe-twice"', 1),
+        encoding="utf-8")
+    out = tmp_path / "refused-out"
+    assert_refused(doc, out, "INVALID_SCHEMA")
+    assert main([str(doc), "--range", "0..144", "--out", str(out)]) == 1
+    assert_no_output(out)
+
+    sub = tmp_path / "nested"
+    doc2 = write_document(sub, "basis")
+    text2 = doc2.read_text(encoding="utf-8")
+    assert '"num": "24"' in text2
+    doc2.write_text(text2.replace('"num": "24"', '"num": "24", "num": "24"', 1),
+                    encoding="utf-8")
+    assert_refused(doc2, sub / "refused-out", "INVALID_SCHEMA")
+
+
+def test_nonfinite_json_numbers_refused_before_output(tmp_path):
+    cases = [
+        ("nan", "[NaN, false"),
+        ("infinity", "[Infinity, false"),
+        ("neg-infinity", "[-Infinity, false"),
+        ("overflow", "[1e999, false"),
+    ]
+    for name, replacement in cases:
+        sub = tmp_path / name
+        doc = write_document(sub, "basis")
+        text = doc.read_text(encoding="utf-8")
+        assert "[0, false" in text, name
+        doc.write_text(text.replace("[0, false", replacement, 1),
+                       encoding="utf-8")
+        assert_refused(doc, sub / "refused-out", "INVALID_SCHEMA")
