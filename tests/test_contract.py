@@ -12,6 +12,7 @@ freeze.
 """
 import copy
 import json
+import math
 import re
 from fractions import Fraction
 from pathlib import Path
@@ -92,10 +93,10 @@ def _check_rational(obj, path, units, diags):
                               "integer-string", obj[key],
                               "encode numerator and denominator as integer strings"))
     if isinstance(obj.get("den"), str) and INT_STRING.match(obj["den"]) \
-            and int(obj["den"]) == 0:
+            and int(obj["den"]) <= 0:
         diags.append(diag("structure", "INVALID_SCHEMA", f"{path}/den",
-                          "nonzero denominator", obj["den"],
-                          "use a nonzero denominator"))
+                          "positive denominator", obj["den"],
+                          "use a positive denominator"))
     if obj.get("unit") not in units:
         diags.append(diag("structure", "INVALID_SCHEMA", f"{path}/unit",
                           sorted(units), obj.get("unit"),
@@ -254,6 +255,10 @@ def _check_items(items, path, kinds, diags, family=None):
                                 time_units, diags)
                 _check_rational(item.get("speed"), f"{ipath}/speed",
                                 {"multiplier"}, diags)
+                if "name" in item and not isinstance(item["name"], str):
+                    diags.append(diag("structure", "INVALID_SCHEMA",
+                                      f"{ipath}/name", "string", item["name"],
+                                      "omit the field or supply a name"))
                 if "note" in item and not isinstance(item["note"], str):
                     diags.append(diag("structure", "INVALID_SCHEMA",
                                       f"{ipath}/note", "string (absent means no note)",
@@ -332,6 +337,9 @@ def structure_diagnostics(doc):
         _check_extensions(defn, dpath, diags,
                           protected=("id", "revision", "members", "body",
                                      "selections", "extensions"))
+        if not defn.get("members"):
+            diags.append(diag("structure", "INVALID_SCHEMA", f"{dpath}/members",
+                              "non-empty array", [], "supply a member"))
         for j, member in enumerate(defn.get("members") or []):
             mpath = f"{dpath}/members[{j}]"
             if _check_fields(member, mpath,
@@ -555,6 +563,14 @@ def time_diagnostics(doc):
     """Stage 5: INVALID_TIME before any division or rounding (6.2)."""
     diags = []
 
+    if rat(doc["clock"]["fps"]) <= 0:
+        return [diag("time", "INVALID_TIME", "clock/fps", "positive fps",
+                     doc["clock"]["fps"], "supply a positive rate")]
+    if rat(doc["film"]["duration"]) < 0:
+        return [diag("time", "INVALID_TIME", "film/duration",
+                     "nonnegative duration", doc["film"]["duration"],
+                     "supply a nonnegative film duration")]
+
     def check_item(item, path):
         try:
             if "speed" in item and rat(item["speed"]) <= 0:
@@ -573,6 +589,13 @@ def time_diagnostics(doc):
             pass
 
     for i, defn in enumerate(doc.get("definitions") or []):
+        for j, member in enumerate(defn["members"]):
+            extent = "frames" if "frames" in member else "samples"
+            if rat(member[extent]) <= 0:
+                diags.append(diag("time", "INVALID_TIME",
+                                  f"definitions[{i}]/members[{j}]/{extent}",
+                                  "positive extent", member[extent],
+                                  "supply a positive extent"))
         for j, item in enumerate((defn.get("body") or {}).get("items") or []):
             check_item(item, f"definitions[{i}]/body/items[{j}]")
     for ti, track in enumerate((doc.get("film") or {}).get("tracks") or []):
@@ -618,7 +641,7 @@ def capability_diagnostics(doc):
     return diags
 
 
-def diagnose(doc):
+def diagnose(doc, exact_windows=None):
     """Run stages in frozen precedence (Section 7).
 
     Returns (blocking, capability, results): blocking diagnostics stop the
@@ -634,8 +657,8 @@ def diagnose(doc):
         blocking = reference_diagnostics(doc)
     if not blocking:
         blocking = time_diagnostics(doc)
-    capability = capability_diagnostics(doc) if not structure_diagnostics(doc) else []
-    results = None if blocking else resolve(doc)
+    capability = capability_diagnostics(doc) if not blocking else []
+    results = None if blocking else resolve(doc, exact_windows)
     return blocking, capability, results
 
 
@@ -684,19 +707,22 @@ def body_layout(defn, doc):
 def _index(doc):
     definitions = {(d["id"], d["revision"]): d for d in doc["definitions"]}
     defaults = {(r["definition"], r["family"]): r for r in doc["defaults"]}
-    doc_selections = {(r["definition"], r["family"]): r
-                      for r in (doc["film"].get("selections") or [])}
+    doc_selections = {}
+    for rec in doc["film"].get("selections", []):
+        key = rec["definition"], rec["family"]
+        if doc_selections.setdefault(key, rec) != rec:
+            doc_selections[key] = None  # conflicting records, never last wins
     return definitions, defaults, doc_selections
 
 
-def _unresolved(placement, family, definition, code):
+def _unresolved(placement, family, definition, code, source=None):
     return {"placement": placement, "family": family,
             "definition": definition, "revision": None, "member": None,
-            "digest": None, "selection_source": None,
+            "digest": None, "selection_source": source,
             "status": "unresolved", "code": code, "source_range": None}
 
 
-def resolve(doc):
+def resolve(doc, exact_windows=None):
     """Resolver results per placement (Sections 8.2-8.4)."""
     definitions, defaults, doc_selections = _index(doc)
     film_id = doc["film"]["id"]
@@ -737,7 +763,12 @@ def resolve(doc):
             else:
                 candidate = None
                 if (definition_id, family) in doc_selections:
-                    candidate = doc_selections[(definition_id, family)]["revision"]
+                    record = doc_selections[(definition_id, family)]
+                    if record is None:
+                        results.append(_unresolved(placement, family, definition_id,
+                                                   "CONFLICTING_SELECTION"))
+                        continue
+                    candidate = record["revision"]
                 elif (definition_id, family) in defaults:
                     candidate = defaults[(definition_id, family)]["revision"]
                 comp = []
@@ -765,7 +796,8 @@ def resolve(doc):
                 continue
             if chosen is None:
                 results.append(_unresolved(placement, family, definition_id,
-                                           code or "UNRESOLVED"))
+                                           code or "UNRESOLVED",
+                                           "local-selection" if selections else None))
                 continue
             def_id, revision, member_id, source, pinrec = chosen
             defn = definitions.get((def_id, revision))
@@ -775,12 +807,12 @@ def resolve(doc):
                                if m["id"] == member_id), None)
             if defn is None or member is None:
                 results.append(_unresolved(placement, family, def_id,
-                                           "UNRESOLVED"))
+                                           "UNRESOLVED", source))
                 continue
             want = "frames" if family == "picture" else "samples"
             if want not in member:
                 results.append(_unresolved(placement, family, def_id,
-                                           "UNRESOLVED"))
+                                           "UNRESOLVED", source))
                 continue
             if pinrec is not None and "digest" in pinrec:
                 if pinrec["digest"] is None:
@@ -794,7 +826,11 @@ def resolve(doc):
                     results.append(res)
                     continue
             # Compose through the one definition level (Section 6.1).
-            layout, _body_family = body_layout(defn, doc)
+            layout, body_family = body_layout(defn, doc)
+            if body_family != family:
+                results.append(_unresolved(placement, family, def_id,
+                                           "UNRESOLVED", source))
+                continue
             body_start = _to_native(item["in"], doc, family)
             body_end = body_start + _to_native(item["duration"], doc, family) \
                 * rat(item["speed"])
@@ -812,11 +848,18 @@ def resolve(doc):
                 lo, hi = max(body_start, cstart), min(body_end, cend)
                 if lo >= hi:
                     continue
+                if not any(m["id"] == clip["member"] and _member_family(m) == family
+                           for m in defn["members"]):
+                    code = "UNRESOLVED"
+                    break
                 speed = rat(clip["speed"])
                 m_start = _to_native(clip["in"], doc, family) + (lo - cstart) * speed
                 m_end = _to_native(clip["in"], doc, family) + (hi - cstart) * speed
                 src_start = m_start if src_start is None else min(src_start, m_start)
                 src_end = m_end if src_end is None else max(src_end, m_end)
+            if code:
+                results.append(_unresolved(placement, family, def_id, code, source))
+                continue
             available = rat(member[want])
             if src_start is None or src_start < 0 or src_end > available:
                 res = _unresolved(placement, family, def_id,
@@ -824,6 +867,8 @@ def resolve(doc):
                 res["selection_source"] = source
                 results.append(res)
                 continue
+            if exact_windows is not None:
+                exact_windows[placement] = (src_start, src_end - src_start)
             q_start, q_end = _quantise(src_start), _quantise(src_end)
             results.append({
                 "placement": placement, "family": family,
@@ -1033,6 +1078,7 @@ def test_example_is_valid_versioned_view():
     assert doc["profile_id"] == PROFILE_ID
     assert doc["otio_version"] == OTIO_PIN
     assert doc["document_id"] == "doc/cafe-twice"
+    assert doc["title"] == "Café twice"
     assert doc["film"]["id"] == "C0"
     blocking, capability, results = diagnose(doc)
     assert blocking == []
@@ -1767,6 +1813,20 @@ def test_stale_basis_shape_frozen_in_spec():
     expected = {"num": "72", "den": "1", "unit": "frames"}
     assert actual != expected  # trim guard would stale-report at 72 now
     assert actual == {"num": "60", "den": "1", "unit": "frames"}
+    request, response = [json.loads(block) for block in
+                         re.findall(r"```json\n(.*?)\n```", spec.split("## 12. ")[1], re.S)]
+    assert request["basis"] == response["basis"] == {
+        "document_id": doc["document_id"], "basis_id": doc["film"]["id"]}
+    op, = request["operations"]
+    assert op["op"] == "trim_use" and op["target"] == "C0/picture/u2"
+    assert op["duration"] == actual and op["expected_duration"] == expected
+    status, changed, diagnostic = trim_preview(
+        doc, op["target"], rat(op["duration"]), rat(op["expected_duration"]))
+    assert request["expected_reads"] == [{"path": diagnostic["path"], "value": expected}]
+    assert response["status"] == status == "refused"
+    assert response["results"] == [{"id": op["id"], "status": status,
+                                    "changed_ids": changed,
+                                    "diagnostics": [dict(diagnostic, operation_index=0)]}]
 
 
 def test_trim_preview_accepted_and_scoped_to_picture():
@@ -1795,125 +1855,341 @@ def test_trim_preview_accepted_and_scoped_to_picture():
 # OTIO 0.18.1 Clip.2 mapping reversibility (Section 5.2)
 # ---------------------------------------------------------------------------
 
-def _otio_reference(member, doc):
-    family = _member_family(member)
-    amount = rat(member["frames"] if family == "picture" else member["samples"])
-    frames = _native_to_frames(amount, family, doc)
-    pdata = {"member_id": member["id"], "digest": member["digest"]}
-    for key in ("frames", "samples", "sample_rate"):
-        if key in member:
-            pdata[key] = copy.deepcopy(member[key])
-    return {
-        "OTIO_SCHEMA": "ExternalReference.1",
-        "target_url": member["locator"],
-        "available_range": {
-            "start_time": {"rate": 24.0, "value": 0.0},
-            "duration_time": {"rate": 24.0, "value": float(frames)}},
-        "metadata": {"p": pdata}}
+def _binary64(exact):
+    try:
+        projected = float(exact)  # Fraction rounds once, nearest, ties to even.
+    except OverflowError as exc:
+        raise ValueError("INVALID_TIME") from exc
+    if not math.isfinite(projected) or (exact and not projected):
+        raise ValueError("INVALID_TIME")
+    return projected
 
 
-def _otio_clip(doc, item, family, member_id, source_start_frames,
-               source_duration_frames):
-    """Section 5.2 writer shape for one use or body clip (test-local)."""
-    definitions, _defaults, _sel = _index(doc)
-    defn = next(d for d in doc["definitions"]
-                if any(m["id"] == member_id for m in d["members"])
-                and (item.get("definition") in (None, d["id"])))
-    member = next(m for m in defn["members"] if m["id"] == member_id)
-    pdata = {"item_id": item["item_id"], "kind": item["kind"]}
-    for key in ("definition", "member", "in", "duration", "speed", "name",
-                "pins", "selections", "note", "effects", "status",
-                "extensions"):
-        if key in item:
-            pdata[key] = copy.deepcopy(item[key])
-    return {
-        "OTIO_SCHEMA": "Clip.2",
-        "name": item.get("name", item["item_id"]),
-        "source_range": {
-            "start_time": {"rate": 24.0, "value": float(source_start_frames)},
-            "duration_time": {"rate": 24.0,
-                              "value": float(source_duration_frames)}},
-        "media_references": {member_id: _otio_reference(member, doc)},
-        "active_media_reference_key": member_id,
-        "metadata": {"p": pdata}}
+def _otio_range(doc, start, duration):
+    rate = _binary64(rat(doc["clock"]["fps"]))
+
+    def time(frames):
+        return {"OTIO_SCHEMA": "RationalTime.1", "rate": rate,
+                "value": _binary64(frames)}
+
+    return {"OTIO_SCHEMA": "TimeRange.1", "start_time": time(start),
+            "duration": time(duration)}
+
+
+def _otio_reference(doc, key, member):
+    definition, revision, _ = key
+    if member is None:
+        return {"OTIO_SCHEMA": "MissingReference.1", "metadata": {}, "name": "",
+                "available_range": None, "available_image_bounds": None}
+    data = dict(member, definition=definition, revision=revision)
+    data["member_id"] = data.pop("id")
+    extent = member["samples"] if "samples" in member else member["frames"]
+    return {"OTIO_SCHEMA": "ExternalReference.1", "name": "",
+            "target_url": data.pop("locator"), "available_image_bounds": None,
+            "available_range": _otio_range(doc, 0, _to_frames(extent, doc)),
+            "metadata": {"p": data}}
+
+
+def _otio_item(schema, name, data=None, **fields):
+    return {"OTIO_SCHEMA": schema, "name": name, "source_range": None,
+            "effects": [], "markers": [], "enabled": True, "color": None,
+            "metadata": {} if data is None else {"p": data}, **fields}
+
+
+def _otio_clip(doc, item, members, key, window=None):
+    """Duplicate the exact consumed window, never the rounded resolver report."""
+    ref = _otio_reference(doc, key, members.get(key))
+    active = key[2]
+    if ref["OTIO_SCHEMA"] == "MissingReference.1":
+        active = "DEFAULT_MEDIA"
+        window = 0, _to_frames(item["duration"], doc)
+    elif window is None:  # body clip
+        window = (_to_frames(item["in"], doc),
+                  _to_frames(item["duration"], doc) * rat(item["speed"]))
+    return _otio_item("Clip.2", item.get("name", item["item_id"]), item,
+                      source_range=_otio_range(doc, *window),
+                      media_references={active: ref}, active_media_reference_key=active)
+
+
+def _otio_profile(doc):
+    """Expected Section 5 tree, built only from the editable facts."""
+    doc = copy.deepcopy(doc)
+    windows = {}
+    blocking, _, resolved = diagnose(doc, windows)
+    if blocking:
+        raise ValueError(blocking[0]["code"])
+    members = {(d["id"], d["revision"], m["id"]): m
+               for d in doc["definitions"] for m in d["members"]}
+    results = {r["placement"]: r for r in resolved}
+
+    def track(items, family, data=None, pair=None):
+        children = []
+        for item in items:
+            if item["kind"] == "gap":
+                gap = dict(item, derived=item.get("derived", False))
+                if gap["derived"]:
+                    del gap["duration"]
+                span = _otio_range(doc, 0, _to_frames(item["duration"], doc))
+                children.append(_otio_item("Gap.1", item["item_id"], gap,
+                                           source_range=span))
+            elif pair:
+                children.append(_otio_clip(doc, item, members, (*pair, item["member"])))
+            else:
+                path = placement_of(doc, data["track_id"], item["item_id"])
+                result = results[path]
+                key = result["definition"], result["revision"], result["member"]
+                window = tuple(_native_to_frames(x, family, doc)
+                               for x in windows[path]) if path in windows else None
+                children.append(_otio_clip(doc, item, members, key, window))
+        return _otio_item("Track.1", data["track_id"] if data else "", data,
+                          kind="Video" if family == "picture" else "Audio",
+                          children=children)
+
+    tracks = []
+    for original in doc["film"]["tracks"]:
+        data = dict(original)
+        del data["items"]
+        data["track_id"] = data.pop("id")
+        items = [item for item, _, _ in film_positions(doc, data["track_id"])]
+        tracks.append(track(items, data["family"], data))
+    film = doc.pop("film")
+    del film["tracks"]
+    film["film_id"] = film.pop("id")
+    film["defaults"] = doc.pop("defaults")
+    timeline = {"OTIO_SCHEMA": "Timeline.1", "name": film["film_id"],
+                "metadata": {"p": film}, "global_start_time": None,
+                "tracks": _otio_item("Stack.1", "tracks", children=tracks)}
+    children = [timeline]
+    for defn in doc.pop("definitions"):
+        pair = defn.pop("id"), defn["revision"]
+        defn["definition"] = pair[0]
+        family = _member_family(defn["members"][0])
+        body = track(defn.pop("body")["items"], family, pair=pair)
+        children.append(_otio_item("Stack.1", f"{pair[0]}@{pair[1]}", defn,
+                                   children=[body]))
+    return {"OTIO_SCHEMA": "SerializableCollection.1", "metadata": {"p": doc},
+            "name": doc.get("title", doc["document_id"]), "children": children}
+
+
+def _checked_view(profile):
+    """Recover test metadata and refuse inconsistent native duplicates."""
+    def metadata(node):
+        return copy.deepcopy(node["metadata"]["p"])
+
+    def items(track):
+        result = []
+        for child in track["children"]:
+            item = metadata(child)
+            if not item.pop("derived", False):
+                result.append(item)
+        return result
+
+    timeline, *stacks = profile["children"]
+    doc, film = metadata(profile), metadata(timeline)
+    doc.update(film=film, defaults=film.pop("defaults"), definitions=[])
+    film.update(id=film.pop("film_id"), tracks=[])
+    for node in timeline["tracks"]["children"]:
+        track = metadata(node)
+        track.update(id=track.pop("track_id"), items=items(node))
+        film["tracks"].append(track)
+    for stack in stacks:
+        defn = metadata(stack)
+        defn.update(id=defn.pop("definition"), body={"items": items(stack["children"][0])})
+        doc["definitions"].append(defn)
+    if not _matches_projection(profile, _otio_profile(doc)):
+        raise ValueError("INVALID_SCHEMA")
+    return doc
+
+
+def _matches_projection(actual, expected):
+    # Native numeric literals like 24 and 24.0 denote the same binary64.
+    # Metadata remains opaque and type-sensitive.
+    if isinstance(expected, float):
+        try:
+            return type(actual) in (int, float) and float(actual).hex() == expected.hex()
+        except OverflowError:
+            return False
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            _matches_projection(actual[k], v) for k, v in expected.items())
+    if isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            _matches_projection(a, b) for a, b in zip(actual, expected))
+    return actual == expected
+
+
+def _assert_refused(function, value, code):
+    try:
+        function(value)
+    except ValueError as exc:
+        assert str(exc) == code
+    else:
+        raise AssertionError(f"expected {code}")
+
+
+def _film_tracks(profile):
+    return profile["children"][0]["tracks"]["children"]
 
 
 def test_otio_clip2_mapping_is_reversible_for_every_view_field():
     spec = load_spec()
     for text in ("Clip.2", "media_references", "active_media_reference_key",
                  "ExternalReference.1", "Track.1", "cafe@7", "score@1",
-                 "never mirrored", "existing track only"):
-        if text == "existing track only":
-            continue
+                 "never mirrored", "speaker/track"):
         assert text in spec, text
     doc = load_example()
+    profile = _otio_profile(doc)
+    assert _checked_view(json.loads(json.dumps(profile))) == doc
     results = resolved_map(doc)
-    for track in doc["film"]["tracks"]:
-        family = track["family"]
-        for item in track["items"]:
-            if item.get("kind") != "use":
-                continue
+    for track, native in zip(doc["film"]["tracks"], _film_tracks(profile), strict=True):
+        assert native["name"] == track["id"]
+        assert native["metadata"]["p"]["family"] == track["family"]
+        assert (native["kind"] == "Video") == (track["family"] == "picture")
+        for item, clip in zip(track["items"], native["children"]):
             res = results[placement_of(doc, track["id"], item["item_id"])]
-            start_f = _to_frames(res["source_range"]["start"], doc)
-            dur_f = _to_frames(res["source_range"]["duration"], doc)
-            clip = _otio_clip(doc, item, family, res["member"], start_f, dur_f)
-            # Actual writer shape: Clip.2, plural references, active key.
             assert clip["OTIO_SCHEMA"] == "Clip.2"
             assert set(clip["media_references"]) == {res["member"]}
             assert clip["active_media_reference_key"] == res["member"]
             assert "media_reference" not in clip
             ref = clip["media_references"][res["member"]]
             assert ref["OTIO_SCHEMA"] == "ExternalReference.1"
-            # Display name: present name wins, absent falls back to item_id,
-            # and metadata.p presence mirrors the view exactly.
             assert clip["name"] == item.get("name", item["item_id"])
-            pdata = clip["metadata"]["p"]
-            for key in ("name", "status", "note", "pins", "selections",
-                        "effects", "extensions"):
-                assert (key in pdata) == (key in item), key
-                if key in item:
-                    assert pdata[key] == item[key], key
-            assert pdata["speed"] == item["speed"]
-            assert pdata["in"] == item["in"]
-            assert pdata["duration"] == item["duration"]
-            # Reversing metadata.p reproduces the view item exactly.
-            rebuilt = {k: pdata[k] for k in pdata}
-            assert rebuilt == item
-            # Source range recomputes from in/duration/speed (Section 6.1).
+            assert clip["metadata"]["p"] == item  # includes every optional key
             assert clip["source_range"]["start_time"]["rate"] == 24.0
-    # Score clip: samples native in view, frames in OTIO source_range.
-    score_clip_start = _to_frames(
-        results["C0/music/score"]["source_range"]["start"], doc)
-    assert score_clip_start == 0
-    # Body clips carry their own member as the active reference.
-    for defn in doc["definitions"]:
+    picture, music = _film_tracks(profile)
+    first = picture["children"][0]
+    assert first["source_range"] == {
+        "OTIO_SCHEMA": "TimeRange.1",
+        "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": 24.0, "value": 24.0},
+        "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": 24.0, "value": 72.0}}
+    score = music["children"][0]
+    assert score["source_range"] == score["media_references"]["S"]["available_range"] == {
+        "OTIO_SCHEMA": "TimeRange.1",
+        "start_time": {"OTIO_SCHEMA": "RationalTime.1", "rate": 24.0, "value": 0.0},
+        "duration": {"OTIO_SCHEMA": "RationalTime.1", "rate": 24.0, "value": 144.0}}
+    for defn, stack in zip(doc["definitions"], profile["children"][1:], strict=True):
+        assert stack["name"] == f"{defn['id']}@{defn['revision']}"
+        assert stack["name"] in spec
         clip_item = defn["body"]["items"][0]
-        family = _member_family(defn["members"][0])
-        start_native = _to_native(clip_item["in"], doc, family)
-        dur_native = _to_native(clip_item["duration"], doc, family) \
-            * rat(clip_item["speed"])
-        clip = _otio_clip(doc, clip_item, family, clip_item["member"],
-                          _native_to_frames(start_native, family, doc),
-                          _native_to_frames(dur_native, family, doc))
+        clip = stack["children"][0]["children"][0]
         assert clip["OTIO_SCHEMA"] == "Clip.2"
         assert clip["active_media_reference_key"] == clip_item["member"]
         assert clip["metadata"]["p"] == clip_item
-    # Stack naming resolves the stable-id versus unique-key tension.
-    for defn in doc["definitions"]:
-        assert f"{defn['id']}@{defn['revision']}" in spec
-    # Speaker/track identity: OTIO track name/kind duplicate view
-    # track_id/family, with metadata.p authoritative (Section 5.2).
-    assert "speaker/track" in spec
-    for track in doc["film"]["tracks"]:
-        kind = "Video" if track["family"] == "picture" else "Audio"
-        otio_track = {"OTIO_SCHEMA": "Track.1", "name": track["id"],
-                      "kind": kind,
-                      "metadata": {"p": {"track_id": track["id"],
-                                         "family": track["family"]}}}
-        assert otio_track["name"] == track["id"]
-        assert otio_track["metadata"]["p"]["family"] == track["family"]
-        assert (otio_track["kind"] == "Video") == \
-            (track["family"] == "picture")
+
+
+def test_otio_pin_and_default_preserve_music_and_optional_data():
+    basis, trimmed, final = map(_otio_profile, (before_document(), trimmed_document(),
+                                               load_example()))
+    assert _film_tracks(basis)[1] == _film_tracks(trimmed)[1] == _film_tracks(final)[1]
+    for profile, keys in ((basis, ["A", "A"]), (trimmed, ["A", "A"]), (final, ["A", "B"])):
+        clips = _film_tracks(profile)[0]["children"]
+        assert [c["active_media_reference_key"] for c in clips[:2]] == keys
+        assert clips[1]["metadata"]["p"]["extensions"] == {"vendor.extra": {"k": [0, False, "é"]}}
+    doc = load_example()
+    del doc["title"]
+    doc["film"].update(extensions={"vendor.flag": [None, False, 0, "", []]}, selections=[])
+    pic_items(doc)[0].update(name="", status="output", note="", effects=[], selections=[])
+    score_item(doc)["name"] = "score"  # same native name as the absent fallback
+    track_by_id(doc, "music").update(status="output", extensions={})
+    doc["definitions"][0].update(selections=[], extensions={})
+    _extra_member(doc, 0)  # unused member, still catalogued
+    profile = _otio_profile(doc)
+    assert profile["name"] == doc["document_id"]
+    assert profile["children"][0]["metadata"]["p"]["extensions"] == doc["film"]["extensions"]
+    assert profile["children"][1]["metadata"]["p"]["members"] == doc["definitions"][0]["members"]
+    assert json.dumps(_checked_view(profile), sort_keys=True) == json.dumps(doc, sort_keys=True)
+
+
+def test_otio_reference_is_scoped_to_definition_revision_and_member():
+    doc = load_example()
+    revision = doc["definitions"][1]
+    revision["members"][0]["id"] = revision["body"]["items"][0]["member"] = "A"
+    doc["defaults"][0]["member"] = "A"
+    profile = _otio_profile(doc)
+    first, second, _ = _film_tracks(profile)[0]["children"]
+    for clip, stack, rev, digest in ((first, profile["children"][1], 7, DIGEST_A),
+                                     (second, profile["children"][2], 8, DIGEST_B)):
+        ref = clip["media_references"]["A"]
+        assert ref["metadata"]["p"]["revision"] == rev
+        assert ref["metadata"]["p"]["digest"] == digest
+        assert ref["target_url"] == ("media/cafe-a.mov" if rev == 7 else "media/cafe-b.mov")
+        body_clip = stack["children"][0]["children"][0]
+        assert ref == body_clip["media_references"]["A"]
+    assert _checked_view(profile) == doc
+    second["media_references"] = first["media_references"]
+    _assert_refused(_checked_view, profile, "INVALID_SCHEMA")
+
+
+def test_otio_missing_selection_and_missing_target_preserve_unresolved_uses():
+    doc = load_example()
+    doc["defaults"].pop(0)
+    pic_items(doc)[0]["pins"][0]["member"] = "absent"
+    profile = _otio_profile(doc)
+    picture, music = _film_tracks(profile)
+    for clip, length in zip(picture["children"][:2], (72, 60)):
+        assert clip["active_media_reference_key"] == "DEFAULT_MEDIA"
+        ref = clip["media_references"]["DEFAULT_MEDIA"]
+        assert ref["OTIO_SCHEMA"] == "MissingReference.1"
+        assert "target_url" not in ref and ref["available_range"] is None
+        assert clip["source_range"]["duration"]["value"] == length
+    assert music == _film_tracks(_otio_profile(load_example()))[1]
+    assert _checked_view(profile) == doc
+    assert [r["status"] for r in resolve(doc)] == ["unresolved", "unresolved", "resolved"]
+    doc["film"]["selections"] = [
+        {"definition": "cafe", "family": "picture", "revision": 7, "member": "A"},
+        {"definition": "cafe", "family": "picture", "revision": 8, "member": "B"}]
+    assert resolve(doc)[1]["code"] == "CONFLICTING_SELECTION"
+    assert _checked_view(_otio_profile(doc)) == doc
+
+
+def test_otio_fractional_rate_and_sample_reject_one_ulp_native_changes():
+    for rate, samples, native_rate, native_frames in (
+            ((24000, 1001), 288000, 23.976023976023978, 143.85614385614386),
+            ((24, 1), 1, 24.0, 0.0005)):
+        doc = load_example()
+        doc["clock"]["fps"].update(num=str(rate[0]), den=str(rate[1]))
+        score_item(doc)["duration"]["num"] = str(samples)
+        profile = json.loads(json.dumps(_otio_profile(doc)))
+        score = _film_tracks(profile)[1]["children"][0]
+        timing = score["source_range"]["duration"]
+        available = score["media_references"]["S"]["available_range"]["duration"]
+        assert timing == {"OTIO_SCHEMA": "RationalTime.1", "rate": native_rate,
+                          "value": native_frames}
+        assert available["rate"] == native_rate
+        assert available["value"] == (143.85614385614386 if samples > 1 else 144.0)
+        reopened = _checked_view(profile)
+        assert reopened == doc
+        assert rat(reopened["clock"]["fps"]) == Fraction(*rate)
+        exact = _to_frames(score_item(reopened)["duration"], reopened)
+        assert exact == Fraction(samples, 48000) * Fraction(*rate)
+        assert exact != Fraction(native_frames)
+        for obj, key in ((timing, "rate"), (timing, "value"), (available, "rate"),
+                         (available, "value")):
+            original = obj[key]
+            obj[key] = math.nextafter(original, math.inf)
+            _assert_refused(_checked_view, profile, "INVALID_SCHEMA")
+            obj[key] = original
+
+
+def test_otio_projection_uses_exact_two_level_speed_before_rounding():
+    doc = load_example()
+    use = pic_items(doc)[0]
+    use["speed"]["den"] = "2"
+    body = doc["definitions"][0]["body"]["items"][0]
+    body["speed"]["den"] = "5"
+    profile = _otio_profile(doc)
+    first = _film_tracks(profile)[0]["children"][0]
+    assert first["source_range"]["start_time"]["value"] == 4.8
+    assert first["source_range"]["duration"]["value"] == 7.2
+    assert range_of(resolve(doc)[0]) == (5, 12)
+    assert film_positions(_checked_view(profile), "picture")[1][1] == 72
+    assert _binary64(Fraction(2**53 + 1, 2**53)) == 1.0
+    for amount in (Fraction(10**400), Fraction(1, 10**400)):
+        _assert_refused(_binary64, amount, "INVALID_TIME")
+    doc["clock"]["fps"]["num"] = "0"
+    _assert_refused(_otio_profile, doc, "INVALID_TIME")
 
 
 # ---------------------------------------------------------------------------

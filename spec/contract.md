@@ -16,10 +16,15 @@ this contract wins.
 | Schema version (`schema_version`) | `0` (JSON integer) |
 | Profile identifier (`profile_id`) | `provisional.open-timeline/otio-profile@0` |
 | OpenTimelineIO pin (`otio_version`) | `0.18.1` (exact string) |
-| Editable view file | one JSON document, extension `.json` |
-| OTIO profile document file | one JSON document, extension `.otio` |
+| Python distribution / import (provisional, local only) | `open-timeline` / `open_timeline` |
+| Editable view file | one JSON document, extension `.json` (example `tiny.json`) |
+| OTIO profile document file | one JSON document, extension `.otio` (example `tiny.otio`) |
 | Console program (intended, Section 14) | `open-timeline` |
 | Batch protocol version | `0` (same integer as `schema_version`) |
+
+These provisional names imply no registry availability or publication.
+Both example filenames identify the same document `doc/cafe-twice`,
+title `Café twice`, film `C0`. Only the editable example ships here.
 
 Reject any other `schema_version`, `profile_id`, or `otio_version` with
 `INVALID_SCHEMA` (Section 11). No other version is defined by this freeze.
@@ -82,7 +87,7 @@ are bounded in Sections 9, 13, and 14; none is implemented by this freeze.
 
 ### 3.1 Rational values
 
-Every time, rate, speed, and gain value is a rational object with exactly
+Each authored time, fps, speed and gain is a rational object with exactly
 three fields:
 
 ```json
@@ -97,7 +102,9 @@ three fields:
   `hertz`, `multiplier`, `linear`. A unit mismatch for the field is
   `INVALID_SCHEMA`.
 - Values are not required to be reduced. Comparisons use exact rational
-  arithmetic. Readers must not convert through binary floating point.
+  arithmetic. Only native OTIO
+  duplicates use binary floating point (Section 5.3). The PCM sample rate
+  is a positive integer in hertz (Section 4.2).
 
 Zero, absent, `null`, `false`, and empty string/list/object are distinct
 values everywhere. An optional field that is present must have its
@@ -229,7 +236,7 @@ Each element of `defaults` is one movable default:
 | `revision` | integer | yes | a recorded revision of that definition |
 | `member` | string | yes | a member of that revision |
 
-At most one default may exist per `(definition, family)`; two differing
+At most one distinct default may exist per `(definition, family)`; two differing
 defaults for one `(definition, family)` are `CONFLICTING_SELECTION`
 refused whole (Section 8). A definition and family with no default, no
 selection, and no pin resolves as `UNRESOLVED` (Section 8.3), never by
@@ -270,8 +277,11 @@ on the music track.
 
 A body is one implicit sequential track in the family's native clock
 (picture bodies in frames, audio bodies in samples in the example). Its
-length is the sum of its item durations composed with speeds
-(Section 6.1); there is no separate declared body length to contradict it.
+length is the sum of its item durations in parent time (Section 6.1).
+Speed changes the source consumed, never this sum. The first member sets
+the implicit track family. Body clips refer to members of that family
+within this revision. Keep the complete ordered catalogue, even members
+unused by any clip or selection.
 
 ### 4.8 Items: clips, uses, gaps
 
@@ -357,10 +367,15 @@ children are exactly: one `Timeline.1` (the film) and one `Stack.1` per
 definition revision (the body of that revision). The writer emits
 `Clip.2` clips — the default OTIO 0.18.1 clip schema, with
 `media_references` and `active_media_reference_key` (there is no singular
-`media_reference` field in this profile) — and `ExternalReference.1`
+`media_reference` field in this profile) — and `ExternalReference.1` or `MissingReference.1`
 media references, `Gap.1` gaps, `Track.1` tracks, `Stack.1` stacks, and
 `Timeline.1`. Stock OTIO opens all of these; only the profile reader
-resolves pins, defaults, members, and conflicts.
+resolves pins, defaults, members, and conflicts. Opening a file does
+not guarantee playback or full interoperability. Put the film first,
+then stacks in definition order. Timeline `tracks` is a `Stack.1` named
+`tracks`, with film tracks in order. Each definition stack contains one
+unnamed track. Preserve item order. Leave unmapped native fields at
+0.18.1 defaults, including null `global_start_time` and empty effects.
 
 ### 5.2 Reversible mapping (`metadata.p`)
 
@@ -369,19 +384,23 @@ track kind, media locator and available range). Every other view fact,
 and the presence or absence of every optional view field, lives in typed
 `metadata.p` objects (key `p` inside OTIO `metadata`). The mapping is
 reversible: view → profile → view reproduces the view exactly, and the
-checker cross-verifies every native duplication. A native field that
-disagrees with its `metadata.p` counterpart is `INVALID_SCHEMA` (structure
-stage, before resolution).
+checker cross-verifies every native duplication. Recover the view from
+metadata and child order, stripping the gap flags and omitting derived
+gaps. Apply Section 7 before using any selected reference. Recompute the
+native projection from those facts alone and refuse a mismatch as
+`INVALID_SCHEMA` before returning the view. Never use a native reference
+to break an identity conflict. If OTIO cannot preserve a metadata value
+verbatim, refuse the rewrite with `PRESERVATION_REQUIRED` (Section 10.2).
 
 | View | OTIO 0.18.1 native | `metadata.p` (verbatim view fields) |
 | --- | --- | --- |
 | document | `SerializableCollection.1`, `name` = `title` if present else `document_id` | collection: `{schema_version, profile_id, otio_version, document_id, title?, clock}` |
-| film | `Timeline.1`, `name` = film `id` (`C0`) | timeline: `{film_id, duration, defaults, selections?}` (`selections` key iff present in view) |
+| film | `Timeline.1`, `name` = film `id` (`C0`) | timeline: `{film_id, duration, defaults, selections?, extensions?}` (including `film.extensions` iff present) |
 | track | `Track.1`, `name` = track `id`, `kind` = `Video` (picture) or `Audio` (audio) | track: `{track_id, family, status?, extensions?}` |
-| definition revision | `Stack.1`, `name` = `<definition>@<revision>` (for example `cafe@7`, `score@1`), holding one `Track.1` (`kind` by member family) | stack: `{definition, revision, members, selections?, extensions?}` (`members` is the Section 4.3 array verbatim) |
-| use | `Clip.2` on its own track only (never mirrored to another track): `name` = display `name` if present else `item_id`; `source_range` = composed range in timeline frames at rate `fps` (Section 5.3); `media_references` = exactly one entry (below); `active_media_reference_key` = resolved member `id` | clip: `{item_id, kind: "use", definition, in, duration, speed, pins?, selections?, note?, effects?, status?, extensions?}` — each optional key present iff present in the view |
+| definition revision | `Stack.1`, `name` = `<definition>@<revision>` (for example `cafe@7`, `cafe@8`, `score@1`), holding one `Track.1` (`kind` by member family) | stack: `{definition, revision, members, selections?, extensions?}` (`members` is the Section 4.3 array verbatim) |
+| use | `Clip.2` on its own track only (never mirrored to another track): `name` = display `name` if present else `item_id`; `source_range` = composed range in timeline frames at rate `fps` (Section 5.3); `media_references` = exactly one entry (below); `active_media_reference_key` = resolved member `id` or missing key below | clip: `{item_id, kind: "use", name?, definition, in, duration, speed, pins?, selections?, note?, effects?, status?, extensions?}` — each optional key present iff present in the view |
 | clip (body) | `Clip.2` in the stack track: `name` = `item_id`; `source_range` composed as Section 6.1 in timeline frames; one media reference for `member` | clip: `{item_id, kind: "clip", member, in, duration, speed, effects?, status?, extensions?}` |
-| member | `ExternalReference.1` at `media_references[<member-id>]`: `target_url` = locator; `available_range` start 0, duration = member extent converted to frames (picture: `frames`; audio: `samples` ÷ samples-per-frame) at rate `fps` | external reference: `{member_id, digest, frames?, samples?, sample_rate?}` mirroring Section 4.3 fields present in the view |
+| member | `ExternalReference.1` at `media_references[<member-id>]`: `target_url` = locator; `available_range` start 0, duration = member extent converted to frames (picture: `frames`; audio: `samples` ÷ samples-per-frame) at rate `fps` | external reference: `{definition, revision, member_id, digest, frames?, samples?, sample_rate?}` mirroring Section 4.3 fields present in the view |
 | authored gap | `Gap.1`: `name` = `item_id`; `source_range` duration converted to frames at rate `fps` | gap: `{item_id, kind: "gap", derived: false, duration, status?, extensions?}` |
 | derived trailing gap | `Gap.1` appended to the affected track only (Section 6.3) | gap: `{item_id: "gap/trailing", kind: "gap", derived: true}` |
 
@@ -397,50 +416,71 @@ Presence rules (these make optional versus absent reversible):
   inside extension values (Section 10.2). Stock OTIO silently defaults
   some of these; the profile checker must not.
 - `speed`: OTIO has no speed field. It lives only in `metadata.p.speed`;
-  the writer folds it into `source_range` (Section 6.1) and the checker
-  recomputes `source_range` from `in`/`duration`/`speed` and compares.
+  the writer folds it into the consumed range (Section 5.3). Stock
+  duration and later placement starts can therefore differ at non-unit
+  speed. Only the profile retains the authored parent duration.
 - Track identity (speaker/track): native track `name` is the view track
   `id` (`picture`, `music`) and `kind` duplicates `family`
   (`Video`/`Audio`); `metadata.p` `{track_id, family}` is authoritative
   and both native fields must agree with it.
 
-Definition identity tension, resolved: the stable definition `id` is the
-prefix of the stack name before `@` (`cafe` in both `cafe@7` and
-`cafe@8`); the unique key is still `(definition, revision)`. The checker
-parses every stack `name` as `<definition>@<revision>`, requires it to
-equal `metadata.p` `{definition, revision}`, and indexes stacks by that
-pair exactly as Section 7 indexes view definitions — two stacks under one
-pair are `DEFINITION_CONFLICT` before resolution, including identical
-bodies. A film clip's media reference duplicates the resolved member's
-`ExternalReference` object; shared identity is the
-`(definition, revision, member)` key in `metadata.p`, never the duplicated
-object.
+Require each stack name to match its metadata key. Reject duplicate
+`(definition, revision)` pairs before resolution, including identical
+copies (Section 7). A body clip uses its enclosing pair and its own
+`member`. A resolved use takes all three IDs from Section 8. Look up
+exactly that member within that pair. Check the external reference
+against that record, including locator, digest and extent. Reusing a
+member ID in another revision is legal.
 
-Unknown optional data in a profile document is preserved under
-`metadata.p.extensions` using the Section 10.2 envelope. Stock OTIO has
-no shared-definition identity, digest pin, basis/stale guard, or
-ambiguous-name refusal, so the profile checker must close those gaps
-(Section 7): divergent bodies, duplicate IDs, and over-range trims load
-silently without the profile and must not load with it.
+An unresolved use (including no selection, missing target or failed
+digest claim) retains all authored metadata. Use a single
+`MissingReference.1` with key and active key `DEFAULT_MEDIA`, empty name
+and metadata, null available range and image bounds, no locator. Its
+clip range starts at zero and spans the authored parent duration as a
+placeholder only. A missing body member uses the same placeholder and
+makes an overlapping use unresolved. Never guess a member or infer
+source coverage from a placeholder. Inspection and formatting remain
+possible. A complete render requiring that media is refused. An external
+reference asserts recorded identity only, never that bytes were checked.
 
-### 5.3 Writer-constructed rates (`RationalTime`)
+### 5.3 Native time projection
 
-Serialisation repeats rate literals in many places. In this profile the
-writer constructs, and the checker verifies, every one of these
-`RationalTime` values from the document clock; a raw clock edit in the
-profile document that leaves any of them inconsistent is invalid:
+Rational metadata is the sole clock authority. Compose exactly before
+quantisation. For a body clip use its `in` and `duration × speed`. For a
+resolved use intersect its body window with each clip as in Section 6.1,
+mapping each intersection to the selected member with that clip's
+offset and speed. Use the minimum mapped start and maximum mapped end
+as the source envelope. This duplicate cannot describe internal gaps
+or cuts. No intersecting clip means `RANGE_EXCEEDS_MEMBER`. Derive the
+resolver's rounded boundaries separately (Section 8.4). Member available
+ranges and gap source ranges start at zero and span the full extent or
+gap duration, including derived gaps named `gap/trailing`.
 
-- each clip `source_range.start_time` and `source_range.duration`;
-- each media-reference `available_range.start_time` and
-  `available_range.duration`;
-- each gap `source_range.start_time` and `source_range.duration`;
-- the timeline track `global_start_time` when present.
+Convert start and duration separately to exact timeline frames (seconds
+× fps, samples × fps / sample_rate). For every `source_range` and non-null
+`available_range` emit this shape (first Café use):
 
-Every such `rate` must equal the document `fps` exactly (same rational
-value; OTIO writes it as a JSON number). The view never carries rates per
-item, so a view edit can never desynchronise them; the writer regenerates
-them on every write, converting audio-native times to frames exactly
-(288000 samples at 2000 samples per frame is 144 frames).
+```json
+{"OTIO_SCHEMA":"TimeRange.1",
+ "start_time":{"OTIO_SCHEMA":"RationalTime.1","rate":24.0,"value":24.0},
+ "duration":{"OTIO_SCHEMA":"RationalTime.1","rate":24.0,"value":72.0}}
+```
+
+Only at this boundary round the exact fps for each `rate` and exact frame
+amount for each `value` independently to nearest IEEE 754 binary64, ties
+to even. Emit JSON numbers that round-trip to those bits. Zero maps to
+positive zero. Refuse overflow, non-finite results and a nonzero value
+rounding to zero with `INVALID_TIME` on projection. Reject nonpositive
+fps before arithmetic. On read, require finite native numbers, recompute
+the identical projection and require bit equality after binary64 parsing
+(`INVALID_SCHEMA` on mismatch). Never reconstruct authored time from a
+double, use an epsilon, or feed projected fps into frame calculations.
+
+For example, exact 24000/1001 fps projects to `23.976023976023978`.
+As an exact decimal this exceeds the rate by 989/500500000000000000.
+At 24 fps one sample at 48000 Hz is exactly 1/2000 frame. Its native
+`0.0005` is also inexact in binary64. Preserve all original rational
+strings and units in both cases.
 
 ### 5.4 Interchange beyond OTIO JSON
 
@@ -493,21 +533,15 @@ this content, claiming no rendering or decoding):
 
 ### 6.2 Invalid time
 
-Reversed or invalid time is `INVALID_TIME` before any division or
-rounding, in all cases, with or without any legacy `hold` value. This
-deliberately differs from pinned legacy behaviours (a Python mirror that
-rejects reversed bounds only without `hold`, and a TypeScript reader that
-returns a positive duration for reversed bounds). The portable profile
-also rejects nonpositive `speed` and negative `hold` (a `hold` may only
-appear as preserved extension data in this profile; its presence never
-rescues a reversed bound) as `INVALID_TIME`. Legacy clocks are preserved
-on import and changed endpoints are reported; a publication is never
-silently reinterpreted.
+Reject negative in-points or durations and nonpositive fps, speed or
+member extents with `INVALID_TIME` before conversion or rounding. Opaque
+extension data, including a legacy hold, cannot repair invalid time.
+Preserve legacy clocks on import and report changed endpoints.
 
 ### 6.3 Gaps (per track)
 
 Each track is sequential. Placement starts are cumulative sums of item
-durations (converted to native units, composed with speed) in item order.
+durations (converted to native units without applying speed) in item order.
 An authored `gap` item occupies its `duration` on its own track only and
 requests no media.
 
@@ -643,6 +677,12 @@ For a use `U` of definition `D` on a track of family `F`:
    source `family-default`. If none of steps 1–5 applies, the placement
    is `UNRESOLVED` with cause `no-selection`.
 
+At each consulted scope, identical records agree. Differing records for
+one selector conflict (`CONFLICTING_SELECTION`), including competing
+document selections when determining the candidate revision. Never
+choose by array order. An absent or empty selection list contributes no
+record. A local selection missing its required default is unresolved.
+
 Steps 3–5 need a candidate revision; if neither a document selection nor
 a family default supplies one and step 3 has not fired, the result is
 `UNRESOLVED` with cause `no-selection`. Every admitted resolution reports
@@ -699,8 +739,8 @@ order. Each result is exactly:
 }
 ```
 
-`source_range` is the composed range inside the selected member
-(Section 6.1), quantised once per boundary, in the track's native unit
+`source_range` is the composed envelope inside the selected member
+(Sections 5.3, 6.1), quantised once per boundary, in the track's native unit
 (`frames` for picture, `samples` per channel for music). `status` is
 `resolved` or `unresolved`; an unresolved result adds `"code"` with the
 Section 8.3 code and sets `revision`, `member`, `digest`, and
@@ -712,11 +752,8 @@ no stage could be entered (conflict at the pin/selection stage, or
 A name query is a read, not a selection: resolving display name `Café`
 returns the results for every use whose `name` is `Café`, in placement
 order — here `C0/picture/u1` and `C0/picture/u2` with their ranges. A
-write addressed by name instead of placement path is `AMBIGUOUS_TARGET`
-when the name matches more than one placement, and `UNRESOLVED` when it
-matches none; a name matching exactly one placement is still not a path
-and is refused as `AMBIGUOUS_TARGET` with the single matching path as the
-remedy, because writes require paths (Section 12).
+write addressed by name is always `AMBIGUOUS_TARGET`, even for zero or
+one match. A missing or malformed placement path is `MISSING_MEDIA`.
 
 ### 8.5 The Café twice traces (normative)
 
@@ -912,7 +949,7 @@ host paths, or file contents.
 | `CONFLICTING_SELECTION` | identity, resolution | differing records at one scope or conflicting defaults | keep one record per scope and family |
 | `REFERENCE_CYCLE` | references | cycle in nested references | break the cycle |
 | `NESTING_TOO_DEEP` | references | more than one definition level | flatten to one level |
-| `INVALID_TIME` | time | reversed/invalid bounds, nonpositive speed, negative hold, overlong sum | correct the named time field |
+| `INVALID_TIME` | time | reversed/invalid bounds, nonpositive speed, invalid rate or extent, overlong sum | correct the named time field |
 | `UNSUPPORTED_EFFECT` | capability | effect kind outside Section 9.1 | remove it or use a conforming renderer claim without it |
 | `UNSUPPORTED_PRODUCER` | capability | producer claim this profile cannot admit | strip the claim for a render claim |
 | `UNSUPPORTED_SEEK` | capability | direct access to a sequence-only source | use bounded replay or materialise |
@@ -945,6 +982,9 @@ music track, and no operation mirrors a picture edit onto the score.
 
 ### 12.1 Batch request shape (exact)
 
+This Step T request expects the basis duration. Replaying it after the
+trim produces the refusal in Section 12.3.
+
 ```json
 {
   "schema_version": 0,
@@ -952,13 +992,13 @@ music track, and no operation mirrors a picture edit onto the score.
   "basis": {"document_id": "doc/cafe-twice", "basis_id": "C0"},
   "clock_policy": {"fps": {"num": "24", "den": "1", "unit": "frames_per_second"}},
   "operations": [
-    {"id": "op1", "op": "set_pin", "target": "C0/picture/u1",
-     "family": "picture", "definition": "cafe", "revision": 7,
-     "member": "A", "digest": "sha256:…"}
+    {"id": "op1", "op": "trim_use", "target": "C0/picture/u2",
+     "expected_duration": {"num": "72", "den": "1", "unit": "frames"},
+     "duration": {"num": "60", "den": "1", "unit": "frames"}}
   ],
   "expected_reads": [
     {"path": "film/tracks[0]/items[1]/duration",
-     "value": {"num": "60", "den": "1", "unit": "frames"}}
+     "value": {"num": "72", "den": "1", "unit": "frames"}}
   ]
 }
 ```
@@ -967,7 +1007,7 @@ music track, and no operation mirrors a picture edit onto the score.
 - `expected_reads` lists `{path, value}` pairs read at the basis. Any
   mismatch before applying operations is `STALE_BASIS` for that path and
   the batch is refused whole.
-- `target` is always a placement path (Section 3.3), never a display name.
+- `target` is a placement path (Section 3.3) except for `set_default`, which requires `null`.
 
 ### 12.2 Operation catalogue
 
@@ -976,7 +1016,7 @@ music track, and no operation mirrors a picture edit onto the score.
 | `trim_use` | `duration` (rational), `expected_duration` (rational) | set the use duration on its own track; mismatch of `expected_duration` is `STALE_BASIS`; end = start + duration is derived, never stored |
 | `set_pin` | `family`, `definition`, `revision`, `member`, optional `digest` | add or replace the local pin for that family on that placement only |
 | `clear_pin` | `family` | remove the local pin for that family from that placement only |
-| `set_default` | `definition`, `family`, `revision`, `member` | move the movable default for that `(definition, family)` only (no `target`; `target` is `null`) |
+| `set_default` | `definition`, `family`, `revision`, `member` | move the movable default for that `(definition, family)` only (`target` is `null`) |
 | `annotate` | `note` (string or `null` to remove) | set or remove the use annotation |
 
 An operation targeting a missing placement is `MISSING_MEDIA`; parameters
@@ -1075,6 +1115,32 @@ open-timeline render examples/tiny.json --range 0..144 --out out/
 open-timeline capabilities --json
 open-timeline batch examples/tiny.json
 ```
+
+### 14.1 Offline reference corpus (next card, interface only)
+
+From the corpus root, run `python -m open_timeline.corpus manifest.json`
+offline. The version-0 JSON manifest contains `schema_version: 0` and
+an ordered `cases` array. Each case supplies a unique stable string `id`,
+an `input` view path, an optional `operations` batch path, a `media`
+array of `{path, digest}` and an `expected` JSON path. Paths are relative
+to the manifest. Verify SHA-256 before comparison. Reference inputs and
+expectations are immutable, derived independently from Sections 6–8
+and 12. A check never updates them.
+
+Expected JSON holds the normalized view, ordered resolution results,
+frame labels, RGB and per-channel PCM hashes for successful cases, or
+ordered diagnostics and unchanged input for expected refusals. Compare
+JSON exactly including types, presence and array order, ignoring object
+key order. Compare media hashes exactly. Include `cafe.basis`,
+`cafe.trim`, `cafe.pin` and `duplicate.identical`. As negative controls,
+changing frame 132 or trimming the first use against `cafe.trim` must fail.
+
+Emit one JSON object on stdout, for example
+`{"schema_version":0,"cases":[{"id":"cafe.trim","passed":false,"differences":["frames/132"]}]}`.
+Report cases in manifest order, differences as sorted paths (empty on
+pass). Exit zero only for a valid, nonempty run with every case passing.
+Missing inputs, malformed manifests, digest errors or differences give
+a nonzero exit. No runner or parser ships with this freeze.
 
 ## 15. Conformance checklist for this freeze
 
