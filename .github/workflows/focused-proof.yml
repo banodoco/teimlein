@@ -12,8 +12,9 @@ permissions:
 
 jobs:
   proof:
-    # Only an explicitly assigned, isolated runner. Never fall back to hosted compute.
-    runs-on: [self-hosted, linux, x64, teimlein]
+    # Standard hosted compute is free only while this repository stays public.
+    if: github.event.repository.visibility == 'public' && github.repository_id == '1494226986'
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
