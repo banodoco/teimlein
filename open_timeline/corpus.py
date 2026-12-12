@@ -412,6 +412,19 @@ def structure_diagnostics(doc):
     return sorted_diags(diags)
 
 
+def _definition_equal(left, right):
+    """Section 7 treats integers and floats as JSON numbers, excluding booleans."""
+    if type(left) is not type(right):
+        return {type(left), type(right)} == {int, float} and left == right
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            _definition_equal(left[key], right[key]) for key in left)
+    if isinstance(left, list):
+        return len(left) == len(right) and all(
+            _definition_equal(a, b) for a, b in zip(left, right))
+    return left == right
+
+
 def definition_key_diagnostics(doc):
     by_key = {}
     for i, defn in enumerate(doc.get("definitions") or []):
@@ -422,7 +435,7 @@ def definition_key_diagnostics(doc):
         if len(indexes) < 2:
             continue
         bodies = [doc["definitions"][i] for i in indexes]
-        identical = all(strict_eq(b, bodies[0]) for b in bodies[1:])
+        identical = all(_definition_equal(b, bodies[0]) for b in bodies[1:])
         diags.append(diag(
             "identity", "DEFINITION_CONFLICT", f"definitions/{def_id}@{revision}",
             "unique (definition, revision) key",

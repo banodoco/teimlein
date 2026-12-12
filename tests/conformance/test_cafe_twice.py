@@ -270,6 +270,26 @@ def test_duplicate_definition_identical_reordered_keys_is_identical(tmp_path):
                                   "identical_duplicate", reorder_copy=True)
 
 
+def test_duplicate_definition_nested_numbers_compare_by_value(tmp_path):
+    run_definition_duplicate_case(tmp_path, [{"n": 1}, 0], [{"n": 1.0}, -0.0],
+                                  "identical_duplicate", reorder_copy=True)
+
+
+def test_duplicate_definition_adjacent_large_integers_conflict(tmp_path):
+    run_definition_duplicate_case(tmp_path, 2**53, 2**53 + 1,
+                                  "conflicting_duplicate")
+
+
+def test_duplicate_definition_float_and_boolean_conflict(tmp_path):
+    run_definition_duplicate_case(tmp_path, [1.0], [True],
+                                  "conflicting_duplicate")
+
+
+def test_duplicate_definition_array_order_matters(tmp_path):
+    run_definition_duplicate_case(tmp_path, [1, 2], [2, 1],
+                                  "conflicting_duplicate")
+
+
 def test_planted_frame_132_change_fails(tmp_path):
     corpus = copy_corpus(tmp_path)
     expected_path = corpus / "expected" / "trim.json"
