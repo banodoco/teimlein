@@ -422,7 +422,7 @@ def definition_key_diagnostics(doc):
         if len(indexes) < 2:
             continue
         bodies = [doc["definitions"][i] for i in indexes]
-        identical = all(b == bodies[0] for b in bodies[1:])
+        identical = all(strict_eq(b, bodies[0]) for b in bodies[1:])
         diags.append(diag(
             "identity", "DEFINITION_CONFLICT", f"definitions/{def_id}@{revision}",
             "unique (definition, revision) key",

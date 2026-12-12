@@ -5,6 +5,7 @@ Section 8.5 traces, Section 6.1 probe media, and Section 6.3 gaps), not
 from the runner under test. Planted failures run on copies under a
 temporary directory; the checked-in corpus is never mutated.
 """
+import copy
 import hashlib
 import json
 import os
@@ -206,6 +207,67 @@ def test_duplicate_expected_is_refusal_with_unchanged_input():
         "expected": "unique (definition, revision) key",
         "actual": {"definition": "cafe", "revision": 7, "count": 2},
         "remedy": "keep one body for (cafe, 7) and renumber or remove the other"}]
+
+
+def reordered_keys(value):
+    if isinstance(value, dict):
+        return {key: reordered_keys(value[key])
+                for key in reversed(list(value))}
+    if isinstance(value, list):
+        return [reordered_keys(item) for item in value]
+    return value
+
+
+def run_definition_duplicate_case(tmp_path, first_value, copy_value, kind,
+                                  reorder_copy=False):
+    doc = load_json(ROOT / "examples" / "tiny.json")
+    first = copy.deepcopy(doc["definitions"][0])
+    duplicate = copy.deepcopy(doc["definitions"][0])
+    first["extensions"] = {"vendor.extra": {"k": first_value}}
+    duplicate["extensions"] = {"vendor.extra": {"k": copy_value}}
+    if reorder_copy:
+        duplicate = reordered_keys(duplicate)
+    doc["definitions"] = [first, duplicate, *doc["definitions"][1:]]
+    expected = {
+        "view": doc,
+        "diagnostics": [{
+            "stage": "identity", "code": "DEFINITION_CONFLICT",
+            "path": "definitions/cafe@7",
+            "paths": ["definitions[0]", "definitions[1]"],
+            "kind": kind,
+            "expected": "unique (definition, revision) key",
+            "actual": {"definition": "cafe", "revision": 7, "count": 2},
+            "remedy": "keep one body for (cafe, 7) and renumber or remove the other"}]}
+    base = tmp_path / "duplicate-definition"
+    base.mkdir()
+    (base / "input.json").write_text(
+        json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    (base / "expected.json").write_text(
+        json.dumps(expected, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest = {"schema_version": 0, "cases": [{
+        "id": "duplicate.definition", "input": "input.json",
+        "expected": "expected.json", "media": []}]}
+    (base / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    code, payload, _out = run_corpus(base / "manifest.json")
+    assert code == 0
+    assert payload["cases"] == [{"id": "duplicate.definition",
+                                 "passed": True, "differences": []}]
+
+
+def test_duplicate_definition_nested_zero_vs_false_is_conflicting(tmp_path):
+    run_definition_duplicate_case(tmp_path, 0, False, "conflicting_duplicate")
+
+
+def test_duplicate_definition_array_one_vs_true_is_conflicting(tmp_path):
+    run_definition_duplicate_case(tmp_path, [1], [True],
+                                  "conflicting_duplicate")
+
+
+def test_duplicate_definition_identical_reordered_keys_is_identical(tmp_path):
+    value = [0, False, "é"]
+    run_definition_duplicate_case(tmp_path, value, value,
+                                  "identical_duplicate", reorder_copy=True)
 
 
 def test_planted_frame_132_change_fails(tmp_path):
