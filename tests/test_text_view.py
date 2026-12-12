@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
@@ -753,3 +754,144 @@ def test_module_invocation_as_subprocess():
         cwd=ROOT, env=env, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr
     assert done.stdout == ""
+
+
+# ---------------------------------------------------------------------------
+# Exact opaque numbers: no binary64 loss on rewrite (Section 10.2)
+# ---------------------------------------------------------------------------
+
+def _text_with_extension_value(value_text):
+    return tiny_text().replace(
+        '"k": [0, false, "é"]', f'"k": {value_text}')
+
+
+def test_long_decimal_extension_token_preserved_exactly():
+    # Regression: formatting once emitted 0.12345678901234568 here.
+    text = _text_with_extension_value('[0.1234567890123456789, false, "é"]')
+    assert validate_text(text).valid
+    out = format_text(text)
+    assert "0.1234567890123456789" in out
+    assert out.count("0.12345678901234568") == 0
+    assert format_text(out) == out
+    value = picture(parse_text(out))["items"][1]["extensions"][
+        "vendor.extra"]["k"][0]
+    assert value == Decimal("0.1234567890123456789")
+    assert str(value) == "0.1234567890123456789"
+
+
+def test_nested_and_underflowing_decimal_tokens_preserved():
+    text = _text_with_extension_value(
+        '[{"deep": [1e-999, {"n": 0.1234567890123456789}]}, 5e-324]')
+    out = format_text(text)
+    assert "1e-999" in out
+    assert "5e-324" in out
+    assert "0.1234567890123456789" in out
+    assert format_text(out) == out
+    nested = picture(parse_text(out))["items"][1]["extensions"][
+        "vendor.extra"]["k"]
+    assert nested[0]["deep"][0] == Decimal("1e-999")
+    assert nested[0]["deep"][0] != 0
+    assert nested[0]["deep"][1]["n"] == Decimal("0.1234567890123456789")
+    assert nested[1] == Decimal("5e-324")
+
+
+def test_inexact_float_extension_refuses_rewrite():
+    data = variant()
+    picture(data)["items"][1]["extensions"]["vendor.x"] = \
+        0.1234567890123456789
+    # Inspection still succeeds; only the rewrite is refused.
+    assert validate_document(data).valid
+    with pytest.raises(TextValidationError) as caught:
+        format_document(data)
+    diag = caught.value.diagnostics[0]
+    assert diag["code"] == "PRESERVATION_REQUIRED"
+    assert diag["stage"] == "operation"
+    assert diag["path"] == \
+        "film/tracks[0]/items[1]/extensions/vendor.x"
+
+
+def test_exact_float_and_decimal_extensions_still_format():
+    data = variant()
+    picture(data)["items"][1]["extensions"]["vendor.x"] = 1.5
+    assert '"vendor.x": 1.5' in format_document(data)
+
+    data = variant()
+    picture(data)["items"][1]["extensions"]["vendor.x"] = \
+        Decimal("0.1234567890123456789")
+    out = format_document(data)
+    assert "0.1234567890123456789" in out
+    assert format_text(out) == out
+
+
+# ---------------------------------------------------------------------------
+# Required producer claims: capability decline, declaration preserved
+# (Sections 9-10). Only boolean required=true on vendor.producer counts.
+# ---------------------------------------------------------------------------
+
+def _producer_claim():
+    return {"vendor.producer": {"required": True}}
+
+
+@pytest.mark.parametrize("attach,path", [
+    (lambda d: d["film"].update(extensions=_producer_claim()),
+     "film/extensions/vendor.producer"),
+    (lambda d: music(d).update(extensions=_producer_claim()),
+     "film/tracks[1]/extensions/vendor.producer"),
+    (lambda d: d["definitions"][0].update(extensions=_producer_claim()),
+     "definitions[0]/extensions/vendor.producer"),
+    (lambda d: picture(d)["items"][0].update(extensions=_producer_claim()),
+     "film/tracks[0]/items[0]/extensions/vendor.producer"),
+    (lambda d: d["definitions"][0]["body"]["items"][0].update(
+        extensions=_producer_claim()),
+     "definitions[0]/body/items[0]/extensions/vendor.producer"),
+])
+def test_required_producer_claim_declined_and_preserved(attach, path):
+    data = variant()
+    attach(data)
+    result = validate_document(data)
+    assert result.diagnostics == ()
+    assert not result.valid
+    assert len(result.capability_diagnostics) == 1
+    diag = result.capability_diagnostics[0]
+    assert diag["stage"] == "capability"
+    assert diag["code"] == "UNSUPPORTED_PRODUCER"
+    assert diag["path"] == path
+    assert diag["actual"] == {"required": True}
+    out_text = format_document(data)
+    assert format_text(out_text) == out_text
+    assert '"vendor.producer"' in out_text
+    assert '"required": true' in out_text
+
+
+@pytest.mark.parametrize("extensions", [
+    {"vendor.producer": {"required": False}},
+    {"vendor.producer": {}},
+    {"vendor.producer": {"required": "true"}},
+    {"vendor.producer": {"required": 1}},
+    {"vendor.producer": True},
+    {"vendor.producer2": {"required": True}},
+    {"vendor.extra": {"required": True}},
+    {"vendor.extra": {"nested": {"required": True}}},
+])
+def test_optional_opaque_data_stays_inert(extensions):
+    data = variant()
+    data["film"]["extensions"] = extensions
+    result = validate_document(data)
+    assert result.valid
+    assert result.capability_diagnostics == ()
+    out = formatted_data(data)
+    assert out["film"]["extensions"] == extensions
+
+
+def test_required_producer_claim_via_cli_json(tmp_path, capsys):
+    data = variant()
+    data["film"]["extensions"] = _producer_claim()
+    path = _write(tmp_path, "producer.json", format_document(data))
+    assert main(["validate", str(path), "--json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["valid"] is False
+    assert payload["diagnostics"] == []
+    diag = payload["capability_diagnostics"][0]
+    assert diag["code"] == "UNSUPPORTED_PRODUCER"
+    assert diag["path"] == "film/extensions/vendor.producer"
+    assert main(["format", str(path), "--check"]) == 0

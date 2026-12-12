@@ -17,7 +17,18 @@ preserves the declaration verbatim. Extension values are opaque
 (Section 10.2): the reader never interprets them, and formatting
 preserves notes and extension data exactly rather than dropping it.
 Rational ``num``/``den`` strings are preserved as authored; equality
-always goes through ``fractions.Fraction``.
+always goes through ``fractions.Fraction``. Non-integer JSON numbers
+are read as exact ``decimal.Decimal`` values carrying their authored
+token, so formatting emits that token verbatim instead of a binary64
+approximation. A caller-supplied binary64 float whose exact value
+differs from its shortest decimal spelling cannot survive that
+round trip, so formatting refuses it with ``PRESERVATION_REQUIRED``
+rather than silently changing its meaning. An extension claim
+``vendor.producer`` whose object carries boolean ``required: true``
+is a required producer claim (Sections 9-10): full validation
+declines it at the capability stage with ``UNSUPPORTED_PRODUCER``
+while formatting preserves the declaration. Optional opaque data,
+including ``required: false``, stays inert.
 """
 
 from __future__ import annotations
@@ -29,6 +40,7 @@ import math
 import re
 import sys
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from pathlib import Path
 
@@ -53,6 +65,13 @@ _NUMBER_RE = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 _MAX_DEPTH = 200
 _ADMITTED_EFFECTS = ("gain",)
 _WHITESPACE = " \t\n\r"
+_PRODUCER_KEY = "vendor.producer"
+
+
+class _ExactNumber(Decimal):
+    """A ``Decimal`` JSON number carrying its authored token verbatim."""
+
+    raw = None
 
 
 def _diag(stage, code, path, expected, actual, remedy, **extra):
@@ -189,11 +208,21 @@ class _Parser:
             self._fail(path, "a JSON number", token,
                        "encode the number in JSON number syntax", pos=start)
         if "." in token or "e" in token or "E" in token:
-            value = float(token)
-            if not math.isfinite(value):
+            try:
+                value = _ExactNumber(token)
+            except (InvalidOperation, ValueError, OverflowError):
                 self._fail(path, "a finite JSON number", token,
                            "encode the number as a finite JSON number",
                            pos=start)
+            try:
+                as_float = float(value)
+            except OverflowError:
+                as_float = math.inf
+            if not math.isfinite(as_float):
+                self._fail(path, "a finite JSON number", token,
+                           "encode the number as a finite JSON number",
+                           pos=start)
+            value.raw = token
             return value
         try:
             return int(token)
@@ -416,6 +445,13 @@ def _json_like_diagnostics(data):
                     "a finite JSON number", str(value),
                     "encode the number as a finite JSON number"))
             return
+        if isinstance(value, Decimal):
+            if not value.is_finite():
+                diags.append(_diag(
+                    "structure", "INVALID_SCHEMA", path,
+                    "a finite JSON number", str(value),
+                    "encode the number as a finite JSON number"))
+            return
         if isinstance(value, list):
             for i, item in enumerate(value):
                 walk(item, f"{path}[{i}]")
@@ -477,6 +513,60 @@ def _extension_diagnostics(data):
     for i, track in enumerate((data.get("film") or {}).get("tracks") or []):
         check_node(track, f"film/tracks[{i}]")
         check_items(track.get("items"), f"film/tracks[{i}]/items")
+    return _sorted(diags)
+
+
+def _required_producer_diagnostics(data):
+    """Section 9-10 capability faults for explicit required producer claims.
+
+    Only the exact ``vendor.producer`` extension key whose value is an
+    object carrying boolean ``required: true`` counts. Optional opaque
+    data (``required`` absent, false, or non-boolean, any other key, or
+    a nested ``required`` inside another value) stays inert, and no
+    producer is ever executed or probed here.
+    """
+    diags = []
+    if not isinstance(data, dict):
+        return diags
+
+    def check_node(node, path):
+        if not isinstance(node, dict):
+            return
+        ext = node.get("extensions")
+        if not isinstance(ext, dict):
+            return
+        claim = ext.get(_PRODUCER_KEY)
+        if isinstance(claim, dict) and claim.get("required") is True:
+            diags.append(_diag(
+                "capability", "UNSUPPORTED_PRODUCER",
+                f"{path}/extensions/{_PRODUCER_KEY}",
+                "no required producer claim", copy.deepcopy(claim),
+                "strip the claim for a render claim"))
+
+    def check_items(items, path):
+        if not isinstance(items, list):
+            return
+        for i, item in enumerate(items):
+            check_node(item, f"{path}[{i}]")
+
+    definitions = data.get("definitions")
+    if isinstance(definitions, list):
+        for i, defn in enumerate(definitions):
+            check_node(defn, f"definitions[{i}]")
+            if isinstance(defn, dict):
+                body = defn.get("body")
+                if isinstance(body, dict):
+                    check_items(body.get("items"),
+                                f"definitions[{i}]/body/items")
+    film = data.get("film")
+    check_node(film, "film")
+    if isinstance(film, dict):
+        tracks = film.get("tracks")
+        if isinstance(tracks, list):
+            for i, track in enumerate(tracks):
+                check_node(track, f"film/tracks[{i}]")
+                if isinstance(track, dict):
+                    check_items(track.get("items"), f"film/tracks[{i}]/items")
     return _sorted(diags)
 
 
@@ -610,7 +700,9 @@ def validate_document(data):
     if times:
         return ValidationResult(data=data, document=document,
                                 diagnostics=tuple(times))
-    capability = _capability_diagnostics(document)
+    capability = _sorted(
+        [*_capability_diagnostics(document),
+         *_required_producer_diagnostics(data)])
     return ValidationResult(data=data, document=document,
                             capability_diagnostics=tuple(capability))
 
@@ -634,6 +726,8 @@ def _opaque(value):
         return {key: _opaque(value[key]) for key in sorted(value)}
     if isinstance(value, list):
         return [_opaque(item) for item in value]
+    if isinstance(value, Decimal):
+        return value
     return copy.deepcopy(value)
 
 
@@ -747,21 +841,122 @@ def _canonical_data(data):
               "tracks": lambda tracks: [_track(t) for t in tracks]})})
 
 
+def _preservation_diagnostics(data):
+    """Numbers whose exact value a canonical rewrite would change.
+
+    Exact ``Decimal`` values (including every non-integer token read
+    by ``parse_text``) are emitted verbatim, so they never appear
+    here within the finite range. A binary64 ``float`` whose exact
+    binary value differs from its shortest decimal spelling (for
+    example a caller-supplied ``0.1234567890123456789`` literal, or
+    any non-dyadic decimal such as ``0.1``) would re-read as a
+    different exact decimal, so the rewrite is refused instead.
+    Overflow ``Decimal`` values outside the finite supported range
+    are refused the same way. Inspection and validation still work;
+    only the rewrite is declined.
+    """
+    diags = []
+
+    def walk(value, path):
+        if value is None or isinstance(value, (str, bool, int)):
+            return
+        if isinstance(value, Decimal):
+            if not value.is_finite():
+                return
+            try:
+                finite = math.isfinite(float(value))
+            except OverflowError:
+                finite = False
+            if not finite:
+                diags.append(_diag(
+                    "operation", "PRESERVATION_REQUIRED", path,
+                    "a finite JSON number within the supported range",
+                    str(value), "keep the data or refuse the edit"))
+            return
+        if isinstance(value, float):
+            if math.isfinite(value) and \
+                    Fraction(value) != Fraction(Decimal(repr(value))):
+                diags.append(_diag(
+                    "operation", "PRESERVATION_REQUIRED", path,
+                    "a number whose exact value survives the canonical "
+                    "rewrite", value, "keep the data or refuse the edit"))
+            return
+        if isinstance(value, list):
+            for i, item in enumerate(value):
+                walk(item, f"{path}[{i}]")
+            return
+        if isinstance(value, dict):
+            for key, item in value.items():
+                walk(item, f"{path}/{key}" if path else str(key))
+
+    walk(data, "")
+    return _sorted(diags)
+
+
+def _dump_canonical(value, level=0):
+    """``json.dumps(..., indent=2)`` shape, with exact-number tokens.
+
+    ``Decimal`` values emit their authored token (or their exact
+    decimal spelling), never a binary64 approximation. Everything
+    else follows the standard two-space rendering byte for byte.
+    """
+    indent = "  " * level
+    inner = "  " * (level + 1)
+    if isinstance(value, dict):
+        if not value:
+            return "{}"
+        parts = [
+            f"{inner}{json.dumps(key, ensure_ascii=False)}: "
+            f"{_dump_canonical(item, level + 1)}"
+            for key, item in value.items()
+        ]
+        return "{\n" + ",\n".join(parts) + f"\n{indent}" + "}"
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        parts = [f"{inner}{_dump_canonical(item, level + 1)}"
+                 for item in value]
+        return "[\n" + ",\n".join(parts) + f"\n{indent}" + "]"
+    if isinstance(value, Decimal):
+        raw = getattr(value, "raw", None)
+        if isinstance(raw, str) and raw:
+            return raw
+        return str(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if value is True or value is False or value is None:
+        return json.dumps(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return json.dumps(value)
+    raise TypeError(f"not a JSON value: {type(value).__name__}")
+
+
 def _canonical_text(data):
-    return json.dumps(_canonical_data(data), ensure_ascii=False, indent=2) + "\n"
+    return _dump_canonical(_canonical_data(data)) + "\n"
 
 
 def format_document(data):
     """Canonical text for a document with no blocking diagnostics.
 
-    Capability faults (unsupported effects) do not block formatting:
-    the declaration is preserved verbatim. Raises
-    ``TextValidationError`` when a blocking stage fails, rather than
-    discarding unknown data to make the document pass.
+    Capability faults (unsupported effects, required producer claims)
+    do not block formatting: the declaration is preserved verbatim.
+    Raises ``TextValidationError`` when a blocking stage fails, rather
+    than discarding unknown data to make the document pass, and with
+    ``PRESERVATION_REQUIRED`` when a rewrite would change the exact
+    meaning of a number it cannot carry (see
+    ``_preservation_diagnostics``).
     """
     result = validate_document(data)
     if result.diagnostics:
         raise TextValidationError(result)
+    preservation = _preservation_diagnostics(data)
+    if preservation:
+        raise TextValidationError(ValidationResult(
+            data=data, document=result.document,
+            capability_diagnostics=result.capability_diagnostics,
+            diagnostics=tuple(preservation)))
     return _canonical_text(data)
 
 
@@ -776,7 +971,8 @@ def format_text(text):
 # ---------------------------------------------------------------------------
 
 def _print_diagnostics(diags, stream):
-    print(json.dumps(list(diags), ensure_ascii=False, indent=2), file=stream)
+    print(json.dumps(list(diags), ensure_ascii=False, indent=2, default=str),
+          file=stream)
 
 
 def _validate_command(path, as_json):
@@ -789,14 +985,14 @@ def _validate_command(path, as_json):
     except TextParseError as exc:
         result = ValidationResult(diagnostics=(exc.diagnostic,))
         if as_json:
-            print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+            print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2, default=str))
         else:
             diag = exc.diagnostic
             print(f"{diag['path']}: {diag['code']}: {diag['remedy']}")
         return 1
     result = validate_text(text)
     if as_json:
-        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2, default=str))
     elif result.valid:
         print("valid")
     else:
