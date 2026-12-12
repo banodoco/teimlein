@@ -258,6 +258,74 @@ def test_duplicate_key_identity_uses_deep_json_equality():
         "conflicting_duplicate"
 
 
+def test_duplicate_definition_nested_zero_vs_false_is_conflicting():
+    # Sections 3.1 and 10.2: 0 and false are distinct JSON values at
+    # any depth, so a duplicate differing only there conflicts.
+    for first_value, second_value in [
+            (0, False),
+            ({"nested": [0]}, {"nested": [False]})]:
+        data = variant()
+        first = copy.deepcopy(data["definitions"][0])
+        first["extensions"] = {"vendor.extra": {"k": first_value}}
+        data["definitions"][0] = first
+        duplicate = copy.deepcopy(first)
+        duplicate["extensions"] = {"vendor.extra": {"k": second_value}}
+        data["definitions"].append(duplicate)
+        doc = parse_document(data)
+        diags = definition_conflict_diagnostics(doc)
+        assert [d.kind for d in diags] == ["conflicting_duplicate"]
+        assert [(d.code, d.kind) for d in identity_diagnostics(doc)] == [
+            ("DEFINITION_CONFLICT", "conflicting_duplicate")]
+
+
+def test_duplicate_definition_one_vs_true_in_array_is_conflicting():
+    data = variant()
+    first = copy.deepcopy(data["definitions"][0])
+    first["extensions"] = {"vendor.extra": {"k": [1]}}
+    data["definitions"][0] = first
+    duplicate = copy.deepcopy(first)
+    duplicate["extensions"] = {"vendor.extra": {"k": [True]}}
+    data["definitions"].append(duplicate)
+    doc = parse_document(data)
+    assert [d.kind for d in definition_conflict_diagnostics(doc)] == [
+        "conflicting_duplicate"]
+    assert [(d.code, d.kind) for d in identity_diagnostics(doc)] == [
+        ("DEFINITION_CONFLICT", "conflicting_duplicate")]
+
+
+def test_duplicate_definition_identical_reordered_keys():
+    # Object key order is not significant, at any depth, so these
+    # bodies are deep-equal repeats and stay identical duplicates.
+    data = variant()
+    first = copy.deepcopy(data["definitions"][0])
+    first["extensions"] = {"vendor.extra": {"a": 0, "b": [1, 2]}}
+    data["definitions"][0] = first
+    duplicate = copy.deepcopy(first)
+    duplicate["extensions"] = {"vendor.extra": {"b": [1, 2], "a": 0}}
+    duplicate = dict(reversed(list(duplicate.items())))
+    duplicate["members"] = [
+        dict(reversed(list(member.items())))
+        for member in duplicate["members"]]
+    data["definitions"].append(duplicate)
+    doc = parse_document(data)
+    assert [d.kind for d in definition_conflict_diagnostics(doc)] == [
+        "identical_duplicate"]
+    assert [(d.code, d.kind) for d in identity_diagnostics(doc)] == [
+        ("DEFINITION_CONFLICT", "identical_duplicate")]
+
+    # Array order is significant: reversing an array conflicts.
+    data = variant()
+    first = copy.deepcopy(data["definitions"][0])
+    first["extensions"] = {"vendor.extra": {"k": [1, 2]}}
+    data["definitions"][0] = first
+    duplicate = copy.deepcopy(first)
+    duplicate["extensions"] = {"vendor.extra": {"k": [2, 1]}}
+    data["definitions"].append(duplicate)
+    doc = parse_document(data)
+    assert [d.kind for d in definition_conflict_diagnostics(doc)] == [
+        "conflicting_duplicate"]
+
+
 def test_definition_conflict_blocks_later_stages():
     data = variant()
     data["definitions"].append(copy.deepcopy(data["definitions"][0]))

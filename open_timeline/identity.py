@@ -880,6 +880,39 @@ def _sorted(diags):
                                   ensure_ascii=False, default=str))))
 
 
+def _deep_json_equal(left, right):
+    """Recursive type-sensitive deep JSON equality (Sections 3.1, 7, 10.2).
+
+    Object key order is ignored and array order is respected. JSON
+    types are distinct: ``false`` is not ``0``, ``true`` is not ``1``,
+    and ``null`` is not ``false`` or ``0``, at any nesting depth.
+    Numbers compare by value across the Python ``int`` and ``float``
+    representations of a JSON number.
+    """
+    if isinstance(left, bool) or isinstance(right, bool):
+        return isinstance(left, bool) and isinstance(right, bool) \
+            and left == right
+    if isinstance(left, Mapping) or isinstance(right, Mapping):
+        if not (isinstance(left, Mapping) and isinstance(right, Mapping)):
+            return False
+        if set(left) != set(right):
+            return False
+        return all(_deep_json_equal(left[key], right[key]) for key in left)
+    if isinstance(left, (list, tuple)) or isinstance(right, (list, tuple)):
+        if not (isinstance(left, (list, tuple))
+                and isinstance(right, (list, tuple))):
+            return False
+        if len(left) != len(right):
+            return False
+        return all(_deep_json_equal(a, b) for a, b in zip(left, right))
+    if left is None or right is None:
+        return left is right
+    if isinstance(left, (int, float)) or isinstance(right, (int, float)):
+        return isinstance(left, (int, float)) \
+            and isinstance(right, (int, float)) and left == right
+    return type(left) is type(right) and left == right
+
+
 def definition_conflict_diagnostics(doc):
     """Stage 2: duplicated ``(definition, revision)`` keys (Section 7)."""
     groups = {}
@@ -891,7 +924,8 @@ def definition_conflict_diagnostics(doc):
             continue
         bodies = [d._source if d._source is not None else d.to_dict()
                   for _, d in occurrences]
-        identical = all(body == bodies[0] for body in bodies[1:])
+        identical = all(_deep_json_equal(body, bodies[0])
+                        for body in bodies[1:])
         diags.append(Diagnostic(
             "identity", "DEFINITION_CONFLICT",
             f"definitions/{definition_id}@{revision}",
@@ -1485,4 +1519,3 @@ def resolve_identity(index, placement):
 def resolve_identities(index):
     """Identity for every placement, in track then item order."""
     return tuple(resolve_identity(index, p) for p in index.placements)
-
