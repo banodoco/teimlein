@@ -1,0 +1,46 @@
+{
+  "schema_version": 0,
+  "profile_id": "provisional.open-timeline/otio-profile@0",
+  "basis": {
+    "document_id": "doc/cafe-twice",
+    "basis_id": "C0"
+  },
+  "clock_policy": {
+    "fps": {
+      "num": "24",
+      "den": "1",
+      "unit": "frames_per_second"
+    }
+  },
+  "operations": [
+    {
+      "id": "op1",
+      "op": "set_pin",
+      "target": "C0/picture/u1",
+      "family": "picture",
+      "definition": "cafe",
+      "revision": 7,
+      "member": "A",
+      "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f"
+    },
+    {
+      "id": "op2",
+      "op": "set_default",
+      "target": null,
+      "definition": "cafe",
+      "family": "picture",
+      "revision": 8,
+      "member": "B"
+    }
+  ],
+  "expected_reads": [
+    {
+      "path": "film/tracks[0]/items[0]/duration",
+      "value": {
+        "num": "72",
+        "den": "1",
+        "unit": "frames"
+      }
+    }
+  ]
+}
