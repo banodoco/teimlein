@@ -6,7 +6,9 @@ import sys
 
 import pytest
 
-SELECTOR = re.compile(r"tests/(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py(?:::[A-Za-z0-9_]+)*")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+SELECTOR = re.compile(r"tests/(?:[A-Za-z0-9_-]+/)*test_[A-Za-z0-9_]+\.py(?:::[A-Za-z0-9_]+(?:\[[A-Za-z0-9_.:-]+\])?)*")
 
 
 def selectors(value):

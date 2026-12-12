@@ -12,11 +12,12 @@ def test_runner_requires_a_real_pass_for_each_selector(tmp_path):
     tests.mkdir()
     (tests / "test_sample.py").write_text(
         "import pytest\n"
-        "def test_yes(): assert True\n"
+        "@pytest.mark.parametrize('n', [1, 2])\n"
+        "def test_yes(n): assert n == 1\n"
         "def test_no(): assert False\n"
         "def test_skip(): pytest.skip()\n"
     )
-    good = "tests/test_sample.py::test_yes"
+    good = "tests/test_sample.py::test_yes[1]"
     for selection in [good, good + " tests/test_sample.py::test_skip",
                       good + " tests/test_sample.py::test_no", "tests/test_sample.py::test_missing",
                       "", "--help", "../test_sample.py", good + " " + good]:
