@@ -551,3 +551,240 @@ def test_bad_queries_fail_clearly():
     # Functions also accept a path to the decoded JSON file.
     assert load_raw(BASIS)["document_id"] == "doc/cafe-twice"
     assert at_frame(BASIS, 71)["contributors"][0]["source_index"] == 95
+
+
+# ---------------------------------------------------------------------------
+# Strict text scan: duplicate keys and nonfinite literals fail closed
+# ---------------------------------------------------------------------------
+
+def tiny_text():
+    return TINY.read_text(encoding="utf-8")
+
+
+def mutated_tiny(tmp_path, name, old, new):
+    text = tiny_text()
+    assert old in text
+    path = tmp_path / name
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    return path
+
+
+def assert_invalid_schema(caught, path):
+    diagnostic = caught.value.diagnostic
+    assert diagnostic["stage"] == "structure"
+    assert diagnostic["code"] == "INVALID_SCHEMA"
+    assert diagnostic["path"] == path
+    return diagnostic
+
+
+def test_duplicate_schema_version_fails_closed(tmp_path, capsys):
+    path = mutated_tiny(
+        tmp_path, "dup-schema.json",
+        '{\n  "schema_version": 0,',
+        '{\n  "schema_version": 99,\n  "schema_version": 0,')
+    with pytest.raises(InspectionError) as caught:
+        load_raw(path)
+    diagnostic = assert_invalid_schema(caught, "schema_version")
+    assert diagnostic["actual"] == "schema_version"
+    assert diagnostic["paths"] == ["schema_version", "schema_version"]
+    assert "duplicate" in diagnostic["remedy"]
+    with pytest.raises(InspectionError):
+        outline(path)
+    assert main([str(path), "--outline", "--json"]) == 2
+    cli = json.loads(capsys.readouterr().out)
+    assert cli["code"] == "INVALID_SCHEMA"
+    assert cli["stage"] == "structure"
+    assert cli["path"] == "schema_version"
+
+
+def test_duplicate_key_with_identical_values_still_fails(tmp_path):
+    path = mutated_tiny(
+        tmp_path, "dup-same.json",
+        '{\n  "schema_version": 0,',
+        '{\n  "schema_version": 0,\n  "schema_version": 0,')
+    with pytest.raises(InspectionError) as caught:
+        load_raw(path)
+    assert_invalid_schema(caught, "schema_version")
+
+
+def test_duplicate_key_after_unescaping_fails(tmp_path):
+    path = mutated_tiny(
+        tmp_path, "dup-escaped.json",
+        '{\n  "schema_version": 0,',
+        '{\n  "\\u0073chema_version": 99,\n  "schema_version": 0,')
+    with pytest.raises(InspectionError) as caught:
+        load_raw(path)
+    assert_invalid_schema(caught, "schema_version")
+
+
+@pytest.mark.parametrize("old,new,expected_path", [
+    ('"duration": {"num": "144", "den": "1", "unit": "frames"}',
+     '"duration": {"num": "999", "num": "144", "den": "1", '
+     '"unit": "frames"}',
+     "film/duration/num"),
+    ('"id": "cafe",\n      "revision": 7,',
+     '"id": "cafe",\n      "id": "cafe",\n      "revision": 7,',
+     "definitions[0]/id"),
+    ('"sample_rate": 48000\n  },',
+     '"sample_rate": 1, "sample_rate": 48000\n  },',
+     "clock/sample_rate"),
+    ('"vendor.extra": {"k": [0, false, "é"]}',
+     '"vendor.extra": {"k": [0, false, "é"], "k": [1]}',
+     "film/tracks[0]/items[1]/extensions/vendor.extra/k"),
+    ('"vendor.extra": {"k": [0, false, "é"]}',
+     '"vendor.extra": {"k": [{"a": 1, "a": 2}]}',
+     "film/tracks[0]/items[1]/extensions/vendor.extra/k[0]/a"),
+])
+def test_duplicate_keys_fail_at_every_level(tmp_path, old, new,
+                                             expected_path):
+    path = mutated_tiny(tmp_path, "dup-nested.json", old, new)
+    with pytest.raises(InspectionError) as caught:
+        load_raw(path)
+    diagnostic = assert_invalid_schema(caught, expected_path)
+    assert diagnostic["paths"] == [expected_path, expected_path]
+    with pytest.raises(InspectionError):
+        outline(path)
+
+
+@pytest.mark.parametrize(
+    "literal", ["NaN", "Infinity", "-Infinity", "1e999", "-1e999", "1E999"])
+def test_nonfinite_literals_fail_closed(tmp_path, capsys, literal):
+    path = mutated_tiny(
+        tmp_path, "nonfinite.json",
+        '"vendor.extra": {"k": [0, false, "é"]}',
+        '"vendor.extra": {"k": [' + literal + ']}')
+    expected = "film/tracks[0]/items[1]/extensions/vendor.extra/k[0]"
+    with pytest.raises(InspectionError) as caught:
+        load_raw(path)
+    diagnostic = assert_invalid_schema(caught, expected)
+    assert diagnostic["expected"] == "finite JSON number"
+    assert diagnostic["actual"] == literal
+    assert main([str(path), "--outline", "--json"]) == 2
+    cli = json.loads(capsys.readouterr().out)
+    assert cli["code"] == "INVALID_SCHEMA"
+    assert cli["path"] == expected
+    assert cli["actual"] == literal
+
+
+def test_overflowing_clock_literal_fails_at_its_path(tmp_path):
+    path = mutated_tiny(
+        tmp_path, "overflow-clock.json",
+        '"sample_rate": 48000\n  },',
+        '"sample_rate": 1e999\n  },')
+    with pytest.raises(InspectionError) as caught:
+        load_raw(path)
+    diagnostic = assert_invalid_schema(caught, "clock/sample_rate")
+    assert diagnostic["actual"] == "1e999"
+
+
+@pytest.mark.parametrize("value,literal", [
+    (float("nan"), "NaN"),
+    (float("inf"), "Infinity"),
+    (float("-inf"), "-Infinity"),
+])
+def test_decoded_nonfinite_numbers_fail_closed(value, literal):
+    raw = tiny_raw()
+    extra = raw["film"]["tracks"][0]["items"][1]["extensions"][
+        "vendor.extra"]
+    extra["k"] = [value]
+    with pytest.raises(InspectionError) as caught:
+        outline(raw)
+    diagnostic = assert_invalid_schema(
+        caught, "film/tracks[0]/items[1]/extensions/vendor.extra/k[0]")
+    assert diagnostic["actual"] == literal
+
+
+def test_excessively_nested_document_fails_closed(tmp_path):
+    deep = "[" * 5000 + "0" + "]" * 5000
+    path = mutated_tiny(
+        tmp_path, "deep.json",
+        '"vendor.extra": {"k": [0, false, "é"]}',
+        '"vendor.extra": {"k": ' + deep + '}')
+    with pytest.raises(InspectionError) as caught:
+        load_raw(path)
+    assert caught.value.code == "INVALID_SCHEMA"
+
+
+def test_finite_numbers_and_number_like_strings_still_inspect(tmp_path):
+    text = tiny_text()
+    text = text.replace(
+        '"vendor.extra": {"k": [0, false, "é"]}',
+        '"vendor.extra": {"k": [1.5, -2.5e3]}', 1)
+    text = text.replace(
+        '"note": "two visits"',
+        '"note": "NaN Infinity 1e999 producer required=true"', 1)
+    path = tmp_path / "finite.json"
+    path.write_text(text, encoding="utf-8")
+    loaded = load_raw(path)
+    assert loaded["film"]["tracks"][0]["items"][1]["extensions"][
+        "vendor.extra"]["k"] == [1.5, -2500.0]
+    result = outline(path)
+    assert result["counts"]["placements"] == 3
+    assert result["omitted"] == 0
+
+
+# ---------------------------------------------------------------------------
+# Unknown capabilities: inspection stays available, nothing is executed
+# ---------------------------------------------------------------------------
+
+def test_unknown_effect_kind_still_inspects():
+    raw = basis_raw()
+    raw["film"]["tracks"][1]["items"][0]["effects"].append({
+        "id": "warp", "kind": "vendor.warp", "family": "audio",
+        "value": {"num": "1", "den": "1", "unit": "linear"},
+        "enabled": True})
+    assert outline(raw)["counts"]["placements"] == 3
+    framed = at_frame(raw, 71)
+    assert by_placement(framed["contributors"], SCORE)[
+        "source_index"] == music_sample(71)
+    match = uses(raw, definition="score")["matches"][0]
+    assert match["status"] == "resolved"
+    assert match["source_range"] == {
+        "start": 0, "duration": 288000, "unit": "samples"}
+
+
+def test_required_producer_claim_inspects_as_declarative_data(
+        tmp_path, capsys):
+    # The concrete required claim: exact key vendor.producer with the
+    # explicit boolean required=true. It is declarative extension
+    # data (Section 9.2); inspection reads it and runs nothing.
+    claim = {"required": True, "producer": "vendor.example/render"}
+    raw = trimmed_raw()
+    raw["film"]["tracks"][0]["items"][1]["extensions"][
+        "vendor.producer"] = claim
+    path = tmp_path / "producer.json"
+    path.write_text(json.dumps(raw, ensure_ascii=False),
+                    encoding="utf-8")
+    loaded = load_raw(path)
+    extensions = loaded["film"]["tracks"][0]["items"][1]["extensions"]
+    assert extensions["vendor.producer"] == claim
+    assert extensions["vendor.extra"] == {"k": [0, False, "é"]}
+    assert outline(path)["counts"]["placements"] == 3
+    framed = at_frame(path, 132)
+    assert by_placement(framed["contributors"], GAP_TRAILING)[
+        "fill"] == "black"
+    assert by_placement(framed["contributors"], SCORE)[
+        "source_index"] == 264000
+    matched = uses(path, name="Café")
+    assert [m["placement"] for m in matched["matches"]] == [U1, U2]
+    assert matched["matches"][1]["source_range"] == {
+        "start": 24, "duration": 60, "unit": "frames"}
+    assert main([str(path), "--at", "132", "--json"]) == 0
+    cli = json.loads(capsys.readouterr().out)
+    assert by_placement(cli["contributors"], SCORE)[
+        "source_index"] == 264000
+
+
+@pytest.mark.parametrize("key,claim", [
+    ("vendor.producer", {"required": "true"}),
+    ("vendor.producer", {"required": 1}),
+    ("vendor.producer-extra", {"required": True}),
+    ("vendor.other", {"producer": {"required": True}}),
+])
+def test_producer_like_extension_shapes_still_inspect(key, claim):
+    raw = tiny_raw()
+    raw["film"]["tracks"][0]["items"][1]["extensions"][key] = claim
+    assert outline(raw)["counts"]["placements"] == 3
+    matched = uses(raw, placement=U2)
+    assert len(matched["matches"]) == 1
+    assert matched["matches"][0]["status"] == "resolved"

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -69,18 +70,127 @@ class InspectionError(ValueError):
         return self.diagnostic["code"]
 
 
-def _diagnostic(stage, code, path, expected, actual, remedy):
-    return {"stage": stage, "code": code, "path": path,
-            "expected": expected, "actual": actual, "remedy": remedy}
+def _diagnostic(stage, code, path, expected, actual, remedy, paths=None):
+    diagnostic = {"stage": stage, "code": code, "path": path}
+    if paths is not None:
+        diagnostic["paths"] = list(paths)
+    diagnostic.update({"expected": expected, "actual": actual,
+                       "remedy": remedy})
+    return diagnostic
 
 
-def _fail(stage, code, path, expected, actual, remedy):
+def _fail(stage, code, path, expected, actual, remedy, paths=None):
     raise InspectionError(
-        _diagnostic(stage, code, path, expected, actual, remedy))
+        _diagnostic(stage, code, path, expected, actual, remedy,
+                    paths=paths))
+
+
+class _ObjectPairs:
+    """One JSON object as ordered pairs, before duplicate checking."""
+
+    __slots__ = ("pairs",)
+
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+
+class _RejectedLiteral:
+    """A numeric literal the scan accepted but finite JSON forbids."""
+
+    __slots__ = ("literal",)
+
+    def __init__(self, literal):
+        self.literal = literal
+
+
+def _literal_actual(literal):
+    if len(literal) <= 64:
+        return literal
+    return literal[:61] + "..."
+
+
+def _parse_float_literal(text):
+    value = float(text)
+    return value if math.isfinite(value) else _RejectedLiteral(text)
+
+
+def _parse_int_literal(text):
+    try:
+        return int(text)
+    except ValueError:
+        return _RejectedLiteral(text)
+
+
+def _join_path(path, key):
+    return f"{path}/{key}" if path else key
+
+
+def _strict_plain(node, path):
+    """Plain JSON from ``node``, failing closed on duplicate keys."""
+    if isinstance(node, _RejectedLiteral):
+        _fail("structure", "INVALID_SCHEMA", path or "document",
+              "finite JSON number", _literal_actual(node.literal),
+              "replace the nonfinite or overflowing number with a "
+              "finite value")
+    if isinstance(node, _ObjectPairs):
+        seen = set()
+        for key, _value in node.pairs:
+            if key in seen:
+                key_path = _join_path(path, key)
+                count = sum(1 for k, _v in node.pairs if k == key)
+                _fail("structure", "INVALID_SCHEMA", key_path,
+                      "unique object keys", key,
+                      "remove the duplicate key and keep one value",
+                      paths=[key_path] * count)
+            seen.add(key)
+        return {key: _strict_plain(value, _join_path(path, key))
+                for key, value in node.pairs}
+    if isinstance(node, list):
+        return [_strict_plain(value, f"{path}[{index}]")
+                for index, value in enumerate(node)]
+    return node
+
+
+def _nonfinite_literal(value):
+    if math.isnan(value):
+        return "NaN"
+    return "Infinity" if value > 0 else "-Infinity"
+
+
+def _reject_nonfinite(node, path):
+    """Fail closed on nonfinite numbers in already-decoded JSON."""
+    if isinstance(node, float):
+        if not math.isfinite(node):
+            _fail("structure", "INVALID_SCHEMA", path or "document",
+                  "finite JSON number", _nonfinite_literal(node),
+                  "replace the nonfinite or overflowing number with a "
+                  "finite value")
+        return
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if not isinstance(key, str):
+                _fail("structure", "INVALID_SCHEMA", path or "document",
+                      "string object key",
+                      key if isinstance(key, (int, float, bool))
+                      or key is None else type(key).__name__,
+                      "use string keys in every JSON object")
+            _reject_nonfinite(value, _join_path(path, key))
+        return
+    if isinstance(node, (list, tuple)):
+        for index, value in enumerate(node):
+            _reject_nonfinite(value, f"{path}[{index}]")
 
 
 def load_raw(path):
-    """Load one editable-view JSON document from ``path`` as a dict."""
+    """Load one editable-view JSON document from ``path`` as a dict.
+
+    The text scan is strict: a duplicated key at any nesting level
+    (after string unescaping, whatever the values) and any nonfinite
+    numeric literal (``NaN``, ``Infinity``, or a finite-syntax literal
+    that overflows, such as ``1e999``) fail closed with one structure
+    diagnostic naming the JSON path. Finite numbers and strings that
+    merely contain those characters are ordinary data.
+    """
     source = Path(path)
     if source.suffix == ".otio":
         _fail("structure", "INVALID_SCHEMA", "document",
@@ -94,12 +204,22 @@ def load_raw(path):
         _fail("structure", "INVALID_SCHEMA", "document",
               "readable editable view file", exc.strerror or "unreadable",
               "supply a readable .json editable view path")
+    decoder = json.JSONDecoder(
+        object_pairs_hook=_ObjectPairs,
+        parse_float=_parse_float_literal,
+        parse_int=_parse_int_literal,
+        parse_constant=_RejectedLiteral)
     try:
-        raw = json.loads(text)
+        scanned = decoder.decode(text)
+        raw = _strict_plain(scanned, "")
     except json.JSONDecodeError as exc:
         _fail("structure", "INVALID_SCHEMA", "document",
               "one JSON document", f"invalid JSON at line {exc.lineno}",
               "fix the JSON syntax")
+    except RecursionError:
+        _fail("structure", "INVALID_SCHEMA", "document",
+              "one JSON document", "nesting too deep",
+              "reduce the nesting depth")
     if not isinstance(raw, dict):
         _fail("structure", "INVALID_SCHEMA", "document",
               "one JSON object", type(raw).__name__,
@@ -125,9 +245,19 @@ class _Context:
             _fail("structure", "INVALID_SCHEMA", "document",
                   "decoded editable view object", type(source).__name__,
                   "pass decoded JSON or a .json path")
+        try:
+            _reject_nonfinite(source, "")
+        except RecursionError:
+            _fail("structure", "INVALID_SCHEMA", "document",
+                  "decoded editable view object", "nesting too deep",
+                  "reduce the nesting depth")
         self.raw = source
         try:
             self.document = parse_document(source)
+        except RecursionError:
+            _fail("structure", "INVALID_SCHEMA", "document",
+                  "decoded editable view object", "nesting too deep",
+                  "reduce the nesting depth")
         except InvalidSchemaError as exc:
             raise InspectionError(_diagnostic(
                 "structure", "INVALID_SCHEMA", exc.path,
