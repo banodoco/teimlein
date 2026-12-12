@@ -1,0 +1,38 @@
+name: Focused proof
+on:
+  workflow_dispatch:
+    inputs:
+      selectors:
+        description: Space-separated pytest files or node IDs under tests/
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    # Only an explicitly assigned, isolated runner. Never fall back to hosted compute.
+    runs-on: [self-hosted, linux, x64, teimlein]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+          cache: ''
+      - name: Run each selected test on the dispatched commit
+        env:
+          SELECTORS: ${{ inputs.selectors }}
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+          PIP_NO_CACHE_DIR: '1'
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python -m venv "$RUNNER_TEMP/proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          source "$RUNNER_TEMP/proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/bin/activate"
+          python -m pip install --disable-pip-version-check -r tools/proof-requirements.txt
+          python tools/focused_proof.py "$SELECTORS"
