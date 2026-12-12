@@ -1,15 +1,13 @@
 # Open Timeline — constrained OTIO profile contract (OCD-7 freeze)
 
-Status: frozen for OCD-7. Branding is provisional: the name "Open Timeline",
-the program name `open-timeline`, and the profile identifier below may be
+Status: frozen for OCD-7. Branding is provisional: "Open Timeline", the
+program name `open-timeline`, and the profile identifier below may be
 renamed only by a new freeze; until then they are the exact wire values.
 Conformance is claimed per capability (Section 13), never as one label.
-
-Authority: OCD-7 in `plans/129-open-creative-documents/tasks.md` (astrid-dev,
-main) under the OCD-6 record
-`evidence/ocd-6.md`. Where this contract and older notes differ, this
-contract wins. The normative example is `examples/tiny.json`; the executable
-checks are `tests/test_contract.py`. All example data is synthetic.
+This contract is self-contained. The normative example is
+`examples/tiny.json`; the executable checks are `tests/test_contract.py`.
+All example data is synthetic. Where this contract and older notes differ,
+this contract wins.
 
 ## 1. Frozen names and versions
 
@@ -23,14 +21,14 @@ checks are `tests/test_contract.py`. All example data is synthetic.
 | Console program (intended, Section 14) | `open-timeline` |
 | Batch protocol version | `0` (same integer as `schema_version`) |
 
-A reader must reject any other `schema_version`, `profile_id`, or
-`otio_version` with `INVALID_SCHEMA` (Section 11). No other version is
-defined by this freeze. A future version must state its migration rule;
-nothing is inferred from a newer-looking value.
+Reject any other `schema_version`, `profile_id`, or `otio_version` with
+`INVALID_SCHEMA` (Section 11). No other version is defined by this freeze.
+A future version must state its migration rule; nothing is inferred from a
+newer-looking value.
 
-## 2. One document, two serialisations, one editable view
+## 2. One document, two tracks, two serialisations
 
-There is exactly one authored document per file. It has two serialisations
+There is exactly one authored document per file, with two serialisations
 of the same facts:
 
 - **Profile document** (`.otio`): a constrained OpenTimelineIO (OTIO)
@@ -38,16 +36,22 @@ of the same facts:
   the profile reader resolves pins, defaults, members, and conflicts.
 - **Editable view** (`.json`): one compact JSON text view of that profile.
   It carries the same selectors and facts once. It is the hand-editing
-  surface. It is not a parallel authoring document: no fact may exist only
-  in the view, and no fact may exist only in the profile document.
+  surface, not a parallel authoring document: no fact may exist only in
+  the view, and no fact may exist only in the profile document.
 
-The profile writer constructs every OTIO range and rate (Section 5.3); the
-profile checker verifies them. A hand edit of the view and the equivalent
-guarded batch (Section 12) must produce the same normalised diff on
-reopening. A view edit that cannot round-trip without inventing or
-discarding facts is refused before rewriting (Section 10).
+The film has independent tracks. The frozen example has a `picture` track
+(family `picture`, sequential, the sole picture layer) holding two uses
+of definition `cafe`, and a `music` track (family `audio`) holding one
+independent score placement. Tracks never mirror each other: an edit, pin,
+default, selection, gap, status, note, or effect on one track creates,
+moves, and concludes nothing on another track unless an operation
+explicitly targets that track (Section 12). In particular, trimming a
+picture use never trims, shifts, mutes, or gaps the score; advancing a
+picture default never advances a music default; and a score placement
+starts at its own `in` (zero for score S in the example), never at a
+picture use's offset. A gap belongs to the affected track only.
 
-Definitions, locators, digests, and publication snapshots are separate:
+Separately from each other:
 
 - A **locator** (document-relative file path or opaque managed ID) finds
   candidate bytes. It supplies no bytes by itself.
@@ -58,21 +62,21 @@ Definitions, locators, digests, and publication snapshots are separate:
   family, member, digest, and selection source at publication. Reopening
   a publication uses its snapshot and ignores working defaults and pins;
   absent bytes are `UNRESOLVED`, mismatched bytes are `DIGEST_MISMATCH`,
-  with no fall-forward. Publication snapshots are outside this freeze's
-  wire shapes except for the resolver result that records them (Section 8).
+  with no fall-forward. Publication snapshot wire shapes are outside this
+  freeze except for the resolver result that records them (Section 8).
 
 A placement (use) refers to a definition; it never copies it. Serialisation
 duplicates media-reference objects in OTIO, so shared identity is always
 the indexed `(definition, revision)` key (Section 7), never object
 identity. A display name never selects: resolving the name `Café` returns
-both uses (`picture/u1`, `picture/u2`) with ranges, and a name-only write
-is `AMBIGUOUS_TARGET` (Section 8.4).
+both picture uses (`C0/picture/u1`, `C0/picture/u2`) with ranges, and a
+name-only write is `AMBIGUOUS_TARGET` (Section 8.4).
 
 Scope frozen here: one nested level (Section 6.4), precise rational clocks
-(Section 6), ordered picture and PCM audio families, gaps (Section 6.3),
-local references only, inspection, guarded edits (Section 12). Producer
-execution, media rendering, and interchange export are bounded in
-Sections 9, 13, and 14; none of them is implemented by this freeze.
+(Section 6), ordered picture and PCM audio tracks, per-track gaps
+(Section 6.3), local references only, inspection, guarded edits
+(Section 12). Producer execution, media rendering, and interchange export
+are bounded in Sections 9, 13, and 14; none is implemented by this freeze.
 
 ## 3. Wire primitives
 
@@ -96,38 +100,42 @@ three fields:
   arithmetic. Readers must not convert through binary floating point.
 
 Zero, absent, `null`, `false`, and empty string/list/object are distinct
-values everywhere in this contract. An optional field that is present must
-have its catalogued type; `null` for a catalogued field is
-`INVALID_SCHEMA`, with the single exception of a claimed digest pin
-(Sections 7–8: `"digest": null` on a pin record is `MISSING_DIGEST` at the
-resolution stage, not a schema error).
+values everywhere. An optional field that is present must have its
+catalogued type; `null` for a catalogued field is `INVALID_SCHEMA`, with
+the single exception of a claimed digest pin (Sections 7–8: `"digest":
+null` on a pin record is `MISSING_DIGEST` at resolution, not a schema
+error).
 
 ### 3.2 Times and intervals
 
 All intervals are zero-based and half-open: `[start, end)`. The frame at
-integer position `t` belongs to the interval with `start <= t < end`. A
-clock expresses positions either in `frames` at the document frame rate or
-in `seconds`; both are rationals (Section 3.1). Authored length, output
-length, and padded length are separate quantities and are never conflated:
-only output contributors render (Section 6.5), and padded length (for
-example silence or black fill) never extends output.
+integer position `t` belongs to the interval with `start <= t < end`.
+Authored length, output length, and padded length are separate quantities
+and are never conflated: only output contributors render (Section 6.5),
+and padded length (for example silence or black fill) never extends
+output. Each item time is expressed in its track's native unit family
+(Section 6.1): picture items in `frames` or `seconds`; music items in
+`frames`, `seconds`, or `samples`.
 
 ### 3.3 Identifiers
 
 | Identifier | Grammar | Uniqueness scope |
 | --- | --- | --- |
 | `document_id` | `doc/` followed by `[a-z0-9]+(-[a-z0-9]+)*` | the document |
+| film `id` | `[A-Za-z][A-Za-z0-9_-]*` | the document (example: `C0`) |
 | definition `id` | `[a-z][a-z0-9-]*` | per document, across revisions |
 | member `id` | `[A-Za-z0-9][A-Za-z0-9_-]*` | within one `(definition, revision)` |
 | `item_id` (use, gap, clip) | `[a-z][a-z0-9_-]*` | within its parent item list |
-| track `id` (profile) | `[a-z][a-z0-9_-]*` | within its parent |
+| track `id` | `[a-z][a-z0-9_-]*` | within the film |
 | effect `id` | `[a-z][a-z0-9_-]*` | within its owning item |
 | operation `id` | `[a-z][a-z0-9_-]*` | within one batch request |
-| basis `id` | `[a-z][a-z0-9_-]*` | issued by the editor that took the basis |
+| basis `id` | `[A-Za-z][A-Za-z0-9_-]*` | issued by the editor that took the basis |
 
-The placement path of a use is `<track-id>/<item_id>` in the film:
-`picture/u1`, `picture/u2`, `sound/u2`, and so on. Paths, never display
-names, address writes.
+The placement path of a use is `<film-id>/<track-id>/<item_id>`:
+`C0/picture/u1`, `C0/picture/u2`, `C0/music/score`. Every segment must
+satisfy its grammar above; a path with an invalid segment is
+`INVALID_SCHEMA` in a document and `MISSING_MEDIA` as an operation target.
+Paths, never display names, address writes.
 
 ### 3.4 Locators
 
@@ -183,17 +191,23 @@ The tiny example clock is 24 fps and 48000 Hz, so one frame is exactly
 | `id` | string | yes | Section 3.3 grammar |
 | `locator` | string | yes | Section 3.4 |
 | `digest` | string | yes | `sha256:` + 64 lowercase hex digits, over this member's bytes |
-| `frames` | rational, `frames` | yes | available picture length; must be positive |
-| `sample_rate` | integer | yes | must equal the document clock `sample_rate` |
+| `frames` | rational, `frames` | exactly one of `frames`/`samples` | picture extent; must be positive |
+| `samples` | rational, `samples` | exactly one of `frames`/`samples` | audio extent per channel; must be positive |
+| `sample_rate` | integer | iff `samples` present | must equal the document clock `sample_rate`; absent with `frames` |
 
-A member supplies both families (picture frames and PCM audio of the same
-source range) in this profile. Its digest is the expected digest that
+A member supplies exactly one family: a picture member carries `frames`
+and no `sample_rate`; an audio member carries `samples` and
+`sample_rate`. Plate A and score S are therefore distinct assets, not two
+views of one member. A placement of the other family can never resolve to
+this member (Section 8.3). The member digest is the expected digest that
 selection records may claim (Section 8).
 
 ### 4.4 Definition revision
 
 Each element of `definitions` is one definition revision. The pair
-`(id, revision)` is its unique key (Section 7).
+`(id, revision)` is its unique key (Section 7); the same `id` recurs
+across revisions (`cafe` at 7 and 8) because the id names the stable
+definition and the revision names one recorded body.
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
@@ -219,21 +233,34 @@ At most one default may exist per `(definition, family)`; two differing
 defaults for one `(definition, family)` are `CONFLICTING_SELECTION`
 refused whole (Section 8). A definition and family with no default, no
 selection, and no pin resolves as `UNRESOLVED` (Section 8.3), never by
-guessing.
+guessing. Moving the `cafe` picture default moves picture followers only;
+the `score` audio default is a separate record (Section 8.5).
 
-### 4.6 Film
+### 4.6 Film and tracks
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
-| `id` | string | yes | `film` in this profile |
-| `duration` | rational, `frames` or `seconds` | yes | declared track length; Section 6.3 |
+| `id` | string | yes | Section 3.3 grammar (example: `C0`) |
+| `duration` | rational, `frames` or `seconds` | yes | declared length bounding every track; Section 6.3 |
 | `selections` | array | no | document selections; Section 8.2 |
 | `extensions` | object | no | Section 10.2 |
-| `items` | array | yes | ordered uses and gaps; Section 4.8 |
+| `tracks` | array | yes | at least one; Section 4.6.1 |
 
-The film projects to exactly two tracks, in this order: `picture`
-(picture family, sequential, the sole picture layer) and `sound` (audio
-family, PCM). Both tracks carry the same items at the same positions.
+#### 4.6.1 Track
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `id` | string | yes | Section 3.3 grammar |
+| `family` | string | yes | `picture` or `audio` |
+| `items` | array | yes | ordered uses and gaps; Section 4.8 |
+| `status` | string | no | `output` (default when absent), `draft`, or `guide`; Section 6.5 |
+| `extensions` | object | no | Section 10.2 |
+
+The example film `C0` projects to exactly two tracks, in this order:
+`picture` (family `picture`) then `music` (family `audio`). Track order
+is resolver output order. There is no shared item list: picture items
+live only on the picture track and the single score placement lives only
+on the music track.
 
 ### 4.7 Definition body
 
@@ -241,13 +268,14 @@ family, PCM). Both tracks carry the same items at the same positions.
 | --- | --- | --- | --- |
 | `items` | array | yes | ordered clips and gaps; Section 4.8 |
 
-A body is one implicit sequential track. Its length is the sum of its item
-durations composed with speeds (Section 6.1); there is no separate declared
-body length to contradict it.
+A body is one implicit sequential track in the family's native clock
+(picture bodies in frames, audio bodies in samples in the example). Its
+length is the sum of its item durations composed with speeds
+(Section 6.1); there is no separate declared body length to contradict it.
 
 ### 4.8 Items: clips, uses, gaps
 
-Items in the film `items` are `use` or `gap`. Items in a body `items` are
+Items in a track `items` are `use` or `gap`. Items in a body `items` are
 `clip` or `gap`. Any other `kind`, or a `use` inside a body, is
 `NESTING_TOO_DEEP` or `INVALID_SCHEMA` as ruled in Section 6.4.
 
@@ -261,8 +289,8 @@ Common fields:
 | `extensions` | object | no | Section 10.2 |
 
 `clip` fields (body items only): `member` (string, required; a member of
-the enclosing definition revision), `in`, `duration`, `speed` (Section 4.9),
-and `effects` (optional; Section 9.1).
+the enclosing definition revision), `in`, `duration`, `speed`
+(Section 4.9), and `effects` (optional; Section 9.1).
 
 `gap` fields: `duration` (rational, required; Section 6.3). A gap carries
 no member, no selection, and no effects in this profile.
@@ -274,19 +302,23 @@ no member, no selection, and no effects in this profile.
 | `name` | string | no | display name only; never selects |
 | `definition` | string | yes | definition `id` this use refers to |
 | `in` | rational | yes | in-point in the selected definition body; Section 4.9 |
-| `duration` | rational | yes | authored length in parent time; Section 4.9 |
+| `duration` | rational | yes | authored length in parent (track) time; Section 4.9 |
 | `speed` | rational `multiplier` | yes | must be positive (Section 6.2) |
 | `pins` | array | no | local pins; Section 8.2 |
 | `selections` | array | no | local selections; Section 8.2 |
 | `note` | string | no | annotation text; Section 10.1 |
 | `effects` | array | no | Section 9.1 |
 
+`name`, `status`, `note`, `pins`, `selections`, `effects`, and
+`extensions` are independently optional: absent means absent, and no
+default is invented on reading (Sections 5.2, 10).
+
 ### 4.9 Time fields on items
 
 | Field | Unit | Rule |
 | --- | --- | --- |
-| `in` | `frames` or `seconds` | start offset inside the referenced body (clip: inside its member) |
-| `duration` | `frames` or `seconds` | length in parent (placing) time, before speed composition |
+| `in` | picture: `frames` or `seconds`; audio: `frames`, `seconds`, or `samples` | start offset inside the referenced body (clip: inside its member) |
+| `duration` | same set as `in` for the owning track/body | length in parent (placing) time, before speed composition |
 | `speed` | `multiplier` | positive rational; `1` means real time |
 
 Reversed or invalid time is `INVALID_TIME` before any division or
@@ -307,60 +339,82 @@ shaped by where they live (Section 8.2):
 | document selection | film `selections` | `family`, `definition`, `revision`, `member` |
 | family default | document `defaults` | `definition`, `family`, `revision`, `member` |
 
-A pin `digest`, when present and non-`null`, must match
-`^sha256:[0-9a-f]{64}$`. A pin `digest` present with value `null` is a
-claimed digest pin without a digest: `MISSING_DIGEST` (Section 8.3). An
-absent pin `digest` claims nothing; the member's own recorded digest
-(Section 4.3) is still reported by the resolver.
+A pin or selection `family` must equal its owning track's family
+(`INVALID_SCHEMA` otherwise): a picture use carries picture pins only, and
+the score placement carries audio pins only. A pin `digest`, when present
+and non-`null`, must match `^sha256:[0-9a-f]{64}$`. A pin `digest` present
+with value `null` is a claimed digest pin without a digest:
+`MISSING_DIGEST` (Section 8.3). An absent pin `digest` claims nothing; the
+member's own recorded digest (Section 4.3) is still reported by the
+resolver.
 
 ## 5. OTIO profile document
 
 ### 5.1 Shape
 
 The profile document is one OTIO 0.18.1 `SerializableCollection.1` whose
-children are exactly:
+children are exactly: one `Timeline.1` (the film) and one `Stack.1` per
+definition revision (the body of that revision). The writer emits
+`Clip.2` clips — the default OTIO 0.18.1 clip schema, with
+`media_references` and `active_media_reference_key` (there is no singular
+`media_reference` field in this profile) — and `ExternalReference.1`
+media references, `Gap.1` gaps, `Track.1` tracks, `Stack.1` stacks, and
+`Timeline.1`. Stock OTIO opens all of these; only the profile reader
+resolves pins, defaults, members, and conflicts.
 
-1. one `Timeline.1` (the film), and
-2. one `Stack.1` per definition revision (the body of that revision).
+### 5.2 Reversible mapping (`metadata.p`)
 
-Mapping from the view (Section 4) to the profile document:
+Native OTIO fields carry what stock readers need (`name`, `source_range`,
+track kind, media locator and available range). Every other view fact,
+and the presence or absence of every optional view field, lives in typed
+`metadata.p` objects (key `p` inside OTIO `metadata`). The mapping is
+reversible: view → profile → view reproduces the view exactly, and the
+checker cross-verifies every native duplication. A native field that
+disagrees with its `metadata.p` counterpart is `INVALID_SCHEMA` (structure
+stage, before resolution).
 
-| View | OTIO 0.18.1 |
-| --- | --- |
-| document | `SerializableCollection.1` named by `title` (or `document_id` if no title) |
-| film | `Timeline.1`: track `picture` (kind `Video`), then track `sound` (kind `Audio`); each track holds the film items in order |
-| use | `Clip.1` on both film tracks, sharing `item_id` as `name`, with `source_range` and profile data in `metadata.p` (Section 5.2) |
-| authored gap | `Gap.1` with matching `source_range` |
-| derived trailing gap | `Gap.1` appended to both tracks when Section 6.3 derives one |
-| definition revision | one `Stack.1` named `<definition>@<revision>` (for example `cafe@7`) with one track (`kind` `Video`) holding its body items |
-| clip | `Clip.1` whose media reference is an `ExternalReference.1` |
-| member | the clip's `ExternalReference.1`: `target_url` is the locator (Section 3.4), `available_range` start 0 and duration `frames`, and the member digest in `metadata.p` |
-| clock | `fps` in every `RationalTime` (Section 5.3); duration metadata in `Timeline` `global_start_time` is not used |
+| View | OTIO 0.18.1 native | `metadata.p` (verbatim view fields) |
+| --- | --- | --- |
+| document | `SerializableCollection.1`, `name` = `title` if present else `document_id` | collection: `{schema_version, profile_id, otio_version, document_id, title?, clock}` |
+| film | `Timeline.1`, `name` = film `id` (`C0`) | timeline: `{film_id, duration, defaults, selections?}` (`selections` key iff present in view) |
+| track | `Track.1`, `name` = track `id`, `kind` = `Video` (picture) or `Audio` (audio) | track: `{track_id, family, status?, extensions?}` |
+| definition revision | `Stack.1`, `name` = `<definition>@<revision>` (for example `cafe@7`, `score@1`), holding one `Track.1` (`kind` by member family) | stack: `{definition, revision, members, selections?, extensions?}` (`members` is the Section 4.3 array verbatim) |
+| use | `Clip.2` on its own track only (never mirrored to another track): `name` = display `name` if present else `item_id`; `source_range` = composed range in timeline frames at rate `fps` (Section 5.3); `media_references` = exactly one entry (below); `active_media_reference_key` = resolved member `id` | clip: `{item_id, kind: "use", definition, in, duration, speed, pins?, selections?, note?, effects?, status?, extensions?}` — each optional key present iff present in the view |
+| clip (body) | `Clip.2` in the stack track: `name` = `item_id`; `source_range` composed as Section 6.1 in timeline frames; one media reference for `member` | clip: `{item_id, kind: "clip", member, in, duration, speed, effects?, status?, extensions?}` |
+| member | `ExternalReference.1` at `media_references[<member-id>]`: `target_url` = locator; `available_range` start 0, duration = member extent converted to frames (picture: `frames`; audio: `samples` ÷ samples-per-frame) at rate `fps` | external reference: `{member_id, digest, frames?, samples?, sample_rate?}` mirroring Section 4.3 fields present in the view |
+| authored gap | `Gap.1`: `name` = `item_id`; `source_range` duration converted to frames at rate `fps` | gap: `{item_id, kind: "gap", derived: false, duration, status?, extensions?}` |
+| derived trailing gap | `Gap.1` appended to the affected track only (Section 6.3) | gap: `{item_id: "gap/trailing", kind: "gap", derived: true}` |
 
-A definition body item `in`/`duration`/`speed` composes into the clip
-`source_range` exactly as Section 6.1 composes the view; the writer, not
-the editor, performs that construction. Stock readers see clips and gaps
-but cannot infer pin-versus-follow, the selected body, black fill, or
-conflict policy; those facts live in `metadata.p` and are profile claims,
-with a loss report on interchange (Section 10.3).
+Presence rules (these make optional versus absent reversible):
 
-### 5.2 `metadata.p`
+- `name`: `metadata.p` carries `name` iff the view item carries it. When
+  absent, native `Clip.name` is the `item_id` fallback for stock readers;
+  when present, native `name` must equal it. Display name never selects
+  (Sections 2, 8.4) in either serialisation.
+- `status`, `note`, `pins`, `selections`, `effects`, `extensions`,
+  `title`: key present in `metadata.p` iff present in the view, value
+  verbatim — including empty string, empty list, `0`, `false`, and `null`
+  inside extension values (Section 10.2). Stock OTIO silently defaults
+  some of these; the profile checker must not.
+- `speed`: OTIO has no speed field. It lives only in `metadata.p.speed`;
+  the writer folds it into `source_range` (Section 6.1) and the checker
+  recomputes `source_range` from `in`/`duration`/`speed` and compares.
+- Track identity (speaker/track): native track `name` is the view track
+  `id` (`picture`, `music`) and `kind` duplicates `family`
+  (`Video`/`Audio`); `metadata.p` `{track_id, family}` is authoritative
+  and both native fields must agree with it.
 
-Profile rules live in typed `metadata.p` objects (the key `p` inside the
-OTIO `metadata` object of the relevant item). The catalogue is:
-
-- `SerializableCollection.metadata.p`: `{schema_version, profile_id,
-  otio_version, document_id, clock}` exactly as in the view.
-- `Timeline.metadata.p`: `{defaults, selections}` (document selections;
-  film `duration` and `id`).
-- `Stack.metadata.p`: `{definition, revision, members}` where `members`
-  is the Section 4.3 array for that revision.
-- `Clip.metadata.p` (film use): `{item_id, kind: "use", definition, in,
-  duration, speed, pins, selections, note, effects, extensions}` — the
-  Section 4.8 use fields that stock OTIO cannot represent natively.
-- `Clip.metadata.p` (body clip): `{item_id, kind: "clip", member}`.
-- `Gap.metadata.p`: `{item_id, kind: "gap", derived}` where `derived` is
-  `true` only for the Section 6.3 trailing gap.
+Definition identity tension, resolved: the stable definition `id` is the
+prefix of the stack name before `@` (`cafe` in both `cafe@7` and
+`cafe@8`); the unique key is still `(definition, revision)`. The checker
+parses every stack `name` as `<definition>@<revision>`, requires it to
+equal `metadata.p` `{definition, revision}`, and indexes stacks by that
+pair exactly as Section 7 indexes view definitions — two stacks under one
+pair are `DEFINITION_CONFLICT` before resolution, including identical
+bodies. A film clip's media reference duplicates the resolved member's
+`ExternalReference` object; shared identity is the
+`(definition, revision, member)` key in `metadata.p`, never the duplicated
+object.
 
 Unknown optional data in a profile document is preserved under
 `metadata.p.extensions` using the Section 10.2 envelope. Stock OTIO has
@@ -377,29 +431,36 @@ writer constructs, and the checker verifies, every one of these
 profile document that leaves any of them inconsistent is invalid:
 
 - each clip `source_range.start_time` and `source_range.duration`;
-- each clip media-reference `available_range.start_time` and
+- each media-reference `available_range.start_time` and
   `available_range.duration`;
 - each gap `source_range.start_time` and `source_range.duration`;
 - the timeline track `global_start_time` when present.
 
 Every such `rate` must equal the document `fps` exactly (same rational
-value). The view never carries rates per item, so a view edit can never
-desynchronise them; the writer regenerates them on every write.
+value; OTIO writes it as a JSON number). The view never carries rates per
+item, so a view edit can never desynchronise them; the writer regenerates
+them on every write, converting audio-native times to frames exactly
+(288000 samples at 2000 samples per frame is 144 frames).
 
 ### 5.4 Interchange beyond OTIO JSON
 
-The sampled install offered `otio_json` only. AAF, EDL, and XML behaviour
-is unclaimed by this freeze. An interchange export that cannot carry
-profile facts reports each loss explicitly under Section 10.3 and is
-never labelled editable or lossless. A flattened export is never an
-editable document.
+This freeze claims OTIO JSON only. AAF, EDL, and XML behaviour is
+unclaimed. An interchange export that cannot carry profile facts reports
+each loss explicitly under Section 10.3 and is never labelled editable or
+lossless. A flattened export is never an editable document.
 
 ## 6. Time, composition, gaps, nesting, status
 
 ### 6.1 Composition and quantisation
 
-Portable clocks use exact rational seconds and rates internally. To find
-the source position inside a member at parent time `t`:
+Portable clocks use exact rational seconds and rates internally. Each
+track and body works in its native unit: picture in frames, audio in
+samples per channel. Convert any item time to native units exactly:
+`frames` as-is (picture) or × `sample_rate`/`fps` (audio); `seconds` ×
+`fps` (picture) or × `sample_rate` (audio); `samples` as-is (audio).
+Convert the declared film duration to each track's native unit the same
+way. To find the source position inside a member at parent time `t`
+(in native units):
 
 ```text
 body_position = use.in + (t - placement_start) * use.speed
@@ -409,15 +470,26 @@ member_position = clip.in + (body_position - clip_start) * clip.speed
 applied through each ancestor in order (here at most one definition
 level). Coverage is the intersection of every ancestor's interval with
 the placement interval. Each shared absolute boundary is quantised once,
-after composition, to the nearest frame, ties toward later time; PCM
-sample boundaries likewise to the nearest sample. Numbered media take
-the floor of the mapped source frame at each active frame start, anchored
-to the quantised placement start. One hundred single-frame increments
-equal one 100-frame move: rounding happens once per boundary, never per
-step. Nothing is clamped (Section 8.3).
+after composition, to the nearest native unit (frame for picture, sample
+for audio), ties toward later time. Numbered media take the floor of the
+mapped source frame at each active frame start, anchored to the quantised
+placement start. One hundred single-frame increments equal one 100-frame
+move: rounding happens once per boundary, never per step. Nothing is
+clamped (Section 8.3).
 
-With the tiny example clock (24 fps, speeds 1), frame arithmetic is exact:
-`u1` enter-at source 24 gives `source = 24 + (t - start)`.
+With the tiny example clock (24 fps, speeds 1), picture arithmetic is
+exact: enter-at source 24 gives `source = 24 + (t - start)`. The score
+placement is independent arithmetic: `in` 0 samples gives
+`source_sample = t` for `t` in `[0, 288000)`.
+
+Normative probe media (synthetic; expected-value tests generate exactly
+this content, claiming no rendering or decoding):
+
+- Plate A: 96 frames labelled 0 through 95. Label `n` is the distinct
+  nonblack solid RGB `(n + 1, 0, 0)`. Black is `(0, 0, 0)`.
+- Score S: unity-gain stereo signed 16-bit PCM at 48 kHz, 288000 samples
+  per channel. For sample index `n` from zero, left = `(n mod 257) - 128`
+  and right = `-left`.
 
 ### 6.2 Invalid time
 
@@ -432,23 +504,26 @@ rescues a reversed bound) as `INVALID_TIME`. Legacy clocks are preserved
 on import and changed endpoints are reported; a publication is never
 silently reinterpreted.
 
-### 6.3 Gaps
+### 6.3 Gaps (per track)
 
-A film track is sequential. Placement starts are cumulative sums of item
-durations (composed with speed) in item order, in parent time. An
-authored `gap` item occupies its `duration` and requests no media.
+Each track is sequential. Placement starts are cumulative sums of item
+durations (converted to native units, composed with speed) in item order.
+An authored `gap` item occupies its `duration` on its own track only and
+requests no media.
 
-If the authored items sum to less than the declared film `duration`, one
-derived trailing gap fills `[sum, film.duration)`. Its `item_id` is
-`gap/trailing` and it is marked derived (Section 5.2). If the items sum
-to more than the declared duration, the document is `INVALID_TIME`. The
-derived gap is not authored data: trimming the last use back up removes
-it, and no edit may address it directly.
+If one track's authored items sum to less than the declared film
+duration, one derived trailing gap fills `[sum, film.duration)` on that
+track alone. Its `item_id` is `gap/trailing` within that track (placement
+for example `C0/picture/gap/trailing`) and it is marked derived
+(Section 5.2). If a track's items sum to more than the declared duration,
+the document is `INVALID_TIME`. The derived gap is not authored data:
+trimming the last use back up removes it, no edit may address it directly,
+and deriving it on one track derives nothing on any other track.
 
 Black output for a picture gap holds only for the sole picture layer in
 the profiled sequential track — exactly the Section 4.6 `picture` track.
-An audio gap is silence. A gap is never filled by extending a neighbouring
-clip.
+An audio (music) gap is silence. A gap is never filled by extending a
+neighbouring clip.
 
 ### 6.4 One nested level
 
@@ -463,17 +538,19 @@ in any conflict.
 
 ### 6.5 Effective status
 
-Each item may carry `status`: `output`, `draft`, or `guide`. The effective
-status is the first explicit value on the item itself, else on its parent
-track or body, else `output`. Only `output` contributors render or count
-toward a complete render; `draft` and `guide` content never extends
-output length. Status selects no member and never insulates identity.
+Each item and track may carry `status`: `output`, `draft`, or `guide`.
+The effective status is the first explicit value on the item itself, else
+on its parent track or body, else `output`. Only `output` contributors
+render or count toward a complete render; `draft` and `guide` content
+never extends output length. Status selects no member and never insulates
+identity.
 
 ## 7. Identity indexing and error precedence
 
 Definitions are indexed by `(definition, revision)` before any use
-resolves. The key must be unique. Two bodies under one key are refused
-before resolution, whatever their content:
+resolves. The key must be unique, while the definition `id` alone recurs
+across revisions. Two bodies under one key are refused before resolution,
+whatever their content:
 
 - differing bodies are `DEFINITION_CONFLICT` with
   `"kind": "conflicting_duplicate"`;
@@ -482,30 +559,34 @@ before resolution, whatever their content:
   `"kind": "identical_duplicate"`, never silently deduplicated and never
   resolved by order.
 
-Duplicate `item_id` values within one parent list, duplicate member `id`
-values within one revision, and duplicate effect `id` values within one
-item are `DUPLICATE_ID`. A cycle is `REFERENCE_CYCLE`.
+Duplicate `item_id` values within one parent list (one track's items or
+one body's items), duplicate track `id` values within the film, duplicate
+member `id` values within one revision, and duplicate effect `id` values
+within one item are `DUPLICATE_ID`. A cycle is `REFERENCE_CYCLE`.
 
 Validation runs in this frozen precedence; an earlier stage's failure is
 reported and later stages are not attempted for the affected document:
 
 1. **Structure** — `INVALID_SCHEMA`: wire shape, rational grammar,
-   identifier grammar, locator form, catalogue fields, and the exact
-   `schema_version` / `profile_id` / `otio_version` values.
+   identifier grammar, locator form, catalogue fields, member extent
+   (exactly one of `frames`/`samples`), pin/selection family matching its
+   track, and the exact `schema_version` / `profile_id` / `otio_version`
+   values.
 2. **Definition identity** — `DEFINITION_CONFLICT` for duplicated
    `(definition, revision)` keys, checked before any other identity rule
    and before any resolution.
-3. **Local identity** — `DUPLICATE_ID` for duplicated `item_id`, member
-   `id`, or effect `id` within their scope; `CONFLICTING_SELECTION` for
-   two differing defaults of one `(definition, family)` (Section 4.5).
+3. **Local identity** — `DUPLICATE_ID` for duplicated `item_id`, track
+   `id`, member `id`, or effect `id` within their scope;
+   `CONFLICTING_SELECTION` for two differing defaults of one
+   `(definition, family)` (Section 4.5).
 4. **References** — `REFERENCE_CYCLE`, then `NESTING_TOO_DEEP`.
-5. **Time** — `INVALID_TIME` (Section 6.2), including item sums exceeding
-   the declared film duration (Section 6.3).
+5. **Time** — `INVALID_TIME` (Section 6.2), including any track's item
+   sum exceeding the declared film duration (Section 6.3).
 6. **Capability** — `UNSUPPORTED_EFFECT`, `UNSUPPORTED_PRODUCER`
    (Section 9). These block rendering claims, not inspection or
    resolution, and are reported separately from stages 1–5 and 7.
-7. **Resolution** — per placement and family, in track order then item
-   order: `CONFLICTING_SELECTION` (two differing records at one scope),
+7. **Resolution** — per placement, in track order then item order:
+   `CONFLICTING_SELECTION` (two differing records at one scope),
    `MISSING_DIGEST`, `DIGEST_MISMATCH`, `UNRESOLVED`,
    `RANGE_EXCEEDS_MEMBER` (Section 8.3). Resolution never falls through
    on failure and never clamps.
@@ -520,7 +601,9 @@ diagnostic is emitted per duplicated `(definition, revision)` key; its
 
 ### 8.1 Selection precedence
 
-Selection is per placement and per family. First present wins, and failure
+Selection is per placement. The placement's track fixes its family
+(picture track → `picture`, music track → `audio`), so each placement
+resolves once, for its own family only. First present wins, and failure
 never falls through to the next level:
 
 ```text
@@ -533,16 +616,20 @@ status, and `note` never insulate identity and never select a member.
 
 ### 8.2 Operational algorithm
 
-For a use `U` of definition `D` and family `F`:
+For a use `U` of definition `D` on a track of family `F`:
 
 1. **Local pin.** If `U.pins` holds records for `F`: exactly one distinct
-   `(definition, revision, member)` may be present, else
-   `CONFLICTING_SELECTION`. That record wins; source `local-pin`; basis
-   revision is the pin's revision.
+   `(definition, revision, member, digest-claim)` may be present, else
+   `CONFLICTING_SELECTION`. The digest-claim is the pin's `digest` field
+   state: absent, `null`, or its string value are three distinct claims.
+   Two pins naming the same member with different digest claims therefore
+   conflict instead of silently agreeing on whichever record is read
+   first. That record wins; source `local-pin`; basis revision is the
+   pin's revision.
 2. **Local selection.** Else if `U.selections` holds a record for `F`
-   (same uniqueness rule): definition `D`, member from the record,
-   revision from the current family default for `(D, F)` if one exists,
-   else `UNRESOLVED`. Source `local-selection`.
+   (same uniqueness rule on `member`): definition `D`, member from the
+   record, revision from the current family default for `(D, F)` if one
+   exists, else `UNRESOLVED`. Source `local-selection`.
 3. **Composition selection.** Else determine the candidate revision `R`:
    the document-selection revision for `(D, F)` if present, else the
    family-default revision for `(D, F)`. If definition revision `R`
@@ -564,9 +651,12 @@ basis revision, so a reader can answer "why this asset?".
 
 ### 8.3 Failures: no fall-through, no clamping
 
-- The selected `(definition, revision, member)` does not exist:
-  `UNRESOLVED` (cause `missing-definition`, `missing-revision`, or
-  `missing-member`). The next precedence level is not tried.
+- The selected `(definition, revision, member)` does not exist, or the
+  member supplies the other family's extent (a `frames` member for an
+  audio placement, a `samples` member for a picture placement):
+  `UNRESOLVED` (cause `missing-definition`, `missing-revision`,
+  `missing-member`, or `wrong-family-member`). The next precedence level
+  is not tried.
 - A pin record claims a digest (`"digest"` present) with value `null`:
   `MISSING_DIGEST`. The placement stays `UNRESOLVED`; publication and
   complete render of that placement are refused; parse, inspect, and
@@ -574,9 +664,10 @@ basis revision, so a reader can answer "why this asset?".
 - A pin `digest` differs from the selected member's recorded digest:
   `DIGEST_MISMATCH`, placement `UNRESOLVED`, no fall-forward.
 - The composed source range is not within the selected member's available
-  range `[0, member.frames)` (and the corresponding body range): the
-  resolution fails `RANGE_EXCEEDS_MEMBER`. Nothing is clamped, trimmed
-  silently, or padded.
+  range (`[0, member.frames)` for picture, `[0, member.samples)` per
+  channel for audio, and the corresponding body range): the resolution
+  fails `RANGE_EXCEEDS_MEMBER`. Nothing is clamped, trimmed silently, or
+  padded.
 - A required unresolved placement refuses a complete render rather than
   being omitted (`UNRESOLVED` with cause). Alternatives must match role
   and supply the requested source range or fail the same way.
@@ -587,12 +678,12 @@ and the diagnostic code. They never borrow another member's range.
 
 ### 8.4 Resolver result shape (exact)
 
-The resolver emits one result per placement per family, in track order
-(`picture`, then `sound`), then item order. Each result is exactly:
+The resolver emits one result per placement, in track order, then item
+order. Each result is exactly:
 
 ```json
 {
-  "placement": "picture/u1",
+  "placement": "C0/picture/u1",
   "family": "picture",
   "definition": "cafe",
   "revision": 7,
@@ -609,60 +700,84 @@ The resolver emits one result per placement per family, in track order
 ```
 
 `source_range` is the composed range inside the selected member
-(Section 6.1), quantised once per boundary. `status` is `resolved` or
-`unresolved`; an unresolved result adds `"code"` with the Section 8.3
-code and sets `revision`, `member`, `digest`, and `source_range` to
-`null` (fields present, values `null`).
+(Section 6.1), quantised once per boundary, in the track's native unit
+(`frames` for picture, `samples` per channel for music). `status` is
+`resolved` or `unresolved`; an unresolved result adds `"code"` with the
+Section 8.3 code and sets `revision`, `member`, `digest`, and
+`source_range` to `null` (fields present, values `null`).
+`selection_source` records the precedence stage reached, or `null` when
+no stage could be entered (conflict at the pin/selection stage, or
+`no-selection`).
 
 A name query is a read, not a selection: resolving display name `Café`
 returns the results for every use whose `name` is `Café`, in placement
-order — here `picture/u1` and `picture/u2` with their ranges. A write
-addressed by name instead of placement path is `AMBIGUOUS_TARGET` when
-the name matches more than one placement, and `UNRESOLVED` when it
+order — here `C0/picture/u1` and `C0/picture/u2` with their ranges. A
+write addressed by name instead of placement path is `AMBIGUOUS_TARGET`
+when the name matches more than one placement, and `UNRESOLVED` when it
 matches none; a name matching exactly one placement is still not a path
 and is refused as `AMBIGUOUS_TARGET` with the single matching path as the
 remedy, because writes require paths (Section 12).
 
-### 8.5 The Café twice trace (normative)
+### 8.5 The Café twice traces (normative)
 
-Definition `cafe`, plate A at revision 7, frames `[0,96)`. Both uses enter
-at source 24 at speed 1 (`multiplier` 1). Hence every source position is
-`24 + (parent time − placement start)`, and durations map 1:1.
+Basis `C0` spans `[0,144)` at 24 fps. Definition `cafe`, plate A at
+revision 7, frames `[0,96)`. Both picture uses are named `Café`, enter at
+source 24 at speed 1, and follow `cafe` revision 7 in the basis. Hence
+every picture source position is `24 + (parent time − placement start)`,
+and durations map 1:1. The score placement `C0/music/score` is
+independent: definition `score`, member S, `in` 0 samples, duration
+288000 samples, speed 1, unity-gain effect. `C0/picture/u2` alone carries
+`note: "two visits"` and `extensions: {"vendor.extra": {"k": [0, false,
+"é"]}}`. All three uses resolve to `output`.
 
-**Before** (default is revision 7 member A; no pin; durations 72 and 72):
+**Basis (before).** Picture default is revision 7 member A; no pins;
+picture durations 72 and 72; score follows its own default.
 
 | Placement | Film range | Source range | Member | Selection source |
 | --- | --- | --- | --- | --- |
-| `picture/u1` | `[0,72)` | `[24,96)` | A (rev 7) | `family-default` |
-| `picture/u2` | `[72,144)` | `[24,96)` | A (rev 7) | `family-default` |
+| `C0/picture/u1` | `[0,72)` | A `[24,96)` | A (rev 7) | `family-default` |
+| `C0/picture/u2` | `[72,144)` | A `[24,96)` | A (rev 7) | `family-default` |
+| `C0/music/score` | `[0,144)` | S `[0,288000)` per channel | S (rev 1) | `family-default` |
 
-No gap. Score `[0,144)` = 6 seconds at 24 fps = 288,000 samples per
+No gap on either track. Score `[0,144)` = 6 seconds = 288,000 samples per
 channel (144 × 2000). Frames 71 and 72 read source 95 and 24.
 
-**Batch 1** (Section 12): pin `u1` to revision 7 member A for both
-families (`local-pin`), then advance the `cafe` default for both families
-to revision 8 member B. **Batch 2**: trim `u2` only, duration 72 → 60.
-`u2` alone carries `note: "two visits"` and opaque
-`extensions: {"vendor.extra": {"k": [0, false, "é"]}}` throughout;
-before and after, those facts are preserved verbatim.
+**Step T — picture trim only.** On `C0/picture/u2`: expect end 144, set
+end 132 (duration 72 → 60), leave black gap. Accepted preview
+(Section 12). Only `u2` changes: no ripple, hold-last, source change, or
+new definition revision. `u1`, the score placement, both starts, both
+picture offsets (24), both statuses, the note, the opaque value, and the
+film end (144) are kept.
 
-**After** — this is `examples/tiny.json`:
+| Placement | Film before → after | Source before → after |
+| --- | --- | --- |
+| `C0/picture/u1` | `[0,72)` → `[0,72)` | A `[24,96)` → `[24,96)` |
+| `C0/picture/u2` | `[72,144)` → `[72,132)` | A `[24,96)` → `[24,84)` |
+| `C0/picture/gap/trailing` | none → `[132,144)` | no source, opaque black |
+| `C0/music/score` | `[0,144)` → `[0,144)` | S `[0,288000)` per channel both times |
+
+Frame probes after Step T: 71 → `u1` source 95; 72 → `u2` source 24;
+131 → `u2` source 83 (RGB `(84, 0, 0)`); 132 → black. All 288,000 PCM
+samples per channel are unchanged, including the final 24,000 stereo
+samples (sample indices 264000–287999), which remain the non-silent tail
+of S. The music track gains no gap, and no silence is substituted.
+
+**Step P — pin and picture default (separate from Step T).** Pin
+`C0/picture/u1` to A revision 7 for family `picture` (`local-pin`, digest
+of A), then advance only the `cafe` picture default to revision 8 member
+B. The `score` audio default, pin set, and placement are untouched.
 
 | Placement | Film range | Source range | Member | Selection source |
 | --- | --- | --- | --- | --- |
-| `picture/u1` | `[0,72)` | `[24,96)` | A (rev 7) | `local-pin` |
-| `picture/u2` | `[72,132)` | `[24,84)` | B (rev 8) | `family-default` |
-| `picture/gap/trailing` | `[132,144)` | — | — (black) | derived (Section 6.3) |
+| `C0/picture/u1` | `[0,72)` | A `[24,96)` | A (rev 7) | `local-pin` |
+| `C0/picture/u2` | `[72,132)` | B `[24,84)` | B (rev 8) | `family-default` |
+| `C0/picture/gap/trailing` | `[132,144)` | — | — (black) | derived (Section 6.3) |
+| `C0/music/score` | `[0,144)` | S `[0,288000)` per channel | S (rev 1) | `family-default` |
 
-The audio family (`sound/u1`, `sound/u2`, `sound/gap/trailing`) mirrors
-the picture members, ranges, and sources; the audio gap is silence.
-Frame probes after the trim: 71 → `u1` source 95; 72 → `u2` source 24;
-131 → `u2` source 83; 132 → black. Samples per channel after: `u1`
-144,000 + `u2` 120,000 + silence 24,000 = 288,000 over the declared
-`[0,144)`; contributed (non-gap) samples are 264,000. Before, both uses
-contributed 144,000 each. A reader needs only Sections 3–8 to derive
-every identity and time in these tables; Section 8.5 is the worked
-instance, not an extra rule.
+This final state is `examples/tiny.json`. PCM after Step P is still
+bit-identical to the basis and to Step T. A reader needs only Sections
+3–8 to derive every identity and time in these tables; Section 8.5 is
+the worked instance, not an extra rule.
 
 ## 9. Effects and producers
 
@@ -674,18 +789,19 @@ Effects attach to a use, clip, or track item as a list of records:
 | --- | --- | --- | --- |
 | `id` | string | yes | unique within the owning item |
 | `kind` | string | yes | admitted kinds below |
-| `family` | string | yes | `picture` or `audio` |
+| `family` | string | yes | must equal the owning track/body family |
 | `value` | rational | yes | `linear` for `gain` |
 | `enabled` | boolean | yes | `false` effects are inert but preserved |
 
 Admitted effect kinds in this profile: `gain` (audio only, unit
-`linear`). An effect never changes selection, identity, timing, or sample
-counts; gain scales sample values when rendered and selects no member.
-Any other `kind` is an unknown required feature: inspection and
-resolution still succeed, the declaration stays in the document, and the
-capability stage reports `UNSUPPORTED_EFFECT`, which blocks a renderer
-claim for the affected placement. Removing or rewriting an unknown effect
-without the Section 10 preservation rule is refused.
+`linear`). The score placement carries the example unity gain
+(`value` 1, `enabled` true). An effect never changes selection, identity,
+timing, or sample counts; gain scales sample values when rendered and
+selects no member. Any other `kind` is an unknown required feature:
+inspection and resolution still succeed, the declaration stays in the
+document, and the capability stage reports `UNSUPPORTED_EFFECT`, which
+blocks a renderer claim for the affected placement. Removing or rewriting
+an unknown effect without the Section 10 preservation rule is refused.
 
 ### 9.2 Producer safety (boundary only)
 
@@ -745,8 +861,8 @@ Section 5.2 `metadata.p` convention, invisible to stock readers),
 (the export is refused). Examples in this profile: pin-versus-follow,
 defaults, digests, notes, and `vendor.extra` are at best
 `requires-convention` in OTIO JSON and `refused` or `export-only` in
-AAF/EDL/XML until proven otherwise (Section 5.4). No export is labelled
-editable or lossless unless every fact is `exact`.
+AAF/EDL/XML until proven otherwise (Section 5.4). An export is
+never labelled editable or lossless unless every fact is `exact`.
 
 ## 11. Diagnostics
 
@@ -772,7 +888,7 @@ Every diagnostic is one JSON object:
   operation diagnostics arise only from batches, Section 12).
 - `code`: one stable code from Section 11.2.
 - `path`: the primary JSON path of the fault (`definitions[0]`,
-  `film/items[1]/duration`, `film/items[0]/pins[0]/digest`).
+  `film/tracks[0]/items[1]/duration`, `film/tracks[0]/items[0]/pins[0]/digest`).
 - `paths`: present only when several locations share one fault (duplicate
   keys); sorted occurrence paths in document order.
 - `kind`: present only for `DEFINITION_CONFLICT`; `identical_duplicate`
@@ -822,7 +938,10 @@ the basis and each request ID and returns outcome, scoped changed IDs,
 the proposed patch or normalised result, diagnostics, and omissions.
 Transport size alone never proves the right edit: responses must name
 scoped IDs, starts, and windows, because a wrong-target trim can produce
-identical OTIO report bytes with the wrong placement moved.
+identical OTIO report bytes with the wrong placement moved. An operation
+changes only its named placement (or, for `set_default`, only its named
+`(definition, family)` default); picture operations never change the
+music track, and no operation mirrors a picture edit onto the score.
 
 ### 12.1 Batch request shape (exact)
 
@@ -830,15 +949,15 @@ identical OTIO report bytes with the wrong placement moved.
 {
   "schema_version": 0,
   "profile_id": "provisional.open-timeline/otio-profile@0",
-  "basis": {"document_id": "doc/cafe-twice", "basis_id": "b1"},
+  "basis": {"document_id": "doc/cafe-twice", "basis_id": "C0"},
   "clock_policy": {"fps": {"num": "24", "den": "1", "unit": "frames_per_second"}},
   "operations": [
-    {"id": "op1", "op": "set_pin", "target": "picture/u1",
+    {"id": "op1", "op": "set_pin", "target": "C0/picture/u1",
      "family": "picture", "definition": "cafe", "revision": 7,
      "member": "A", "digest": "sha256:…"}
   ],
   "expected_reads": [
-    {"path": "film/items[1]/duration",
+    {"path": "film/tracks[0]/items[1]/duration",
      "value": {"num": "60", "den": "1", "unit": "frames"}}
   ]
 }
@@ -854,10 +973,10 @@ identical OTIO report bytes with the wrong placement moved.
 
 | `op` | Fields besides `id`, `op`, `target` | Effect |
 | --- | --- | --- |
-| `trim_use` | `duration` (rational), `expected_duration` (rational) | set the use duration; mismatch of `expected_duration` is `STALE_BASIS` |
-| `set_pin` | `family`, `definition`, `revision`, `member`, optional `digest` | add or replace the local pin for that family |
-| `clear_pin` | `family` | remove the local pin for that family |
-| `set_default` | `definition`, `family`, `revision`, `member` | move the movable default (no `target`; `target` is `null`) |
+| `trim_use` | `duration` (rational), `expected_duration` (rational) | set the use duration on its own track; mismatch of `expected_duration` is `STALE_BASIS`; end = start + duration is derived, never stored |
+| `set_pin` | `family`, `definition`, `revision`, `member`, optional `digest` | add or replace the local pin for that family on that placement only |
+| `clear_pin` | `family` | remove the local pin for that family from that placement only |
+| `set_default` | `definition`, `family`, `revision`, `member` | move the movable default for that `(definition, family)` only (no `target`; `target` is `null`) |
 | `annotate` | `note` (string or `null` to remove) | set or remove the use annotation |
 
 An operation targeting a missing placement is `MISSING_MEDIA`; parameters
@@ -866,14 +985,14 @@ that are geometrically invalid (for example a negative trim duration) are
 (Section 8.4). The first failing operation, in request order, refuses the
 whole batch; diagnostics carry its `operation_index`.
 
-The Café trace batches (Section 8.5) in wire form: batch 1 is two
-`set_pin` operations on `picture/u1` (picture, then audio; revision 7,
-member A, digest of A) followed by two `set_default` operations for
-`cafe` (picture, then audio; revision 8, member B). Batch 2 is one
-`trim_use` on `picture/u2` with `duration` 60 frames and
-`expected_duration` 72 frames (`sound/u2` follows by construction — both
-tracks carry the same item). Applying batch 1 then batch 2 to the
-"before" document yields exactly `examples/tiny.json` after normalisation.
+The Café trace batches (Section 8.5) in wire form, kept separate: Step T
+is one `trim_use` on `C0/picture/u2` with `duration` 60 frames and
+`expected_duration` 72 frames (end 144 → 132; no operation targets
+`C0/music/score`). Step P is one `set_pin` on `C0/picture/u1` (family
+`picture`, revision 7, member A, digest of A) followed by one
+`set_default` for `cafe` family `picture` (revision 8, member B); the
+`score` audio default is not an operand. Applying Step T then Step P to
+the basis document yields exactly `examples/tiny.json` after normalisation.
 
 ### 12.3 Batch response shape (exact)
 
@@ -881,13 +1000,13 @@ tracks carry the same item). Applying batch 1 then batch 2 to the
 {
   "schema_version": 0,
   "profile_id": "provisional.open-timeline/otio-profile@0",
-  "basis": {"document_id": "doc/cafe-twice", "basis_id": "b1"},
+  "basis": {"document_id": "doc/cafe-twice", "basis_id": "C0"},
   "status": "refused",
   "results": [
     {"id": "op1", "status": "refused", "changed_ids": [],
      "diagnostics": [
        {"stage": "operation", "code": "STALE_BASIS", "operation_index": 0,
-        "path": "film/items[1]/duration",
+        "path": "film/tracks[0]/items[1]/duration",
         "expected": {"num": "72", "den": "1", "unit": "frames"},
         "actual": {"num": "60", "den": "1", "unit": "frames"},
         "remedy": "re-inspect and reissue the batch"}
@@ -902,10 +1021,12 @@ tracks carry the same item). Applying batch 1 then batch 2 to the
   nothing: `patch` is `null` and every `changed_ids` list is empty, even
   when an earlier operation in the batch was valid.
 - On `applied` or `previewed`, each result lists its scoped
-  `changed_ids` (placement paths, plus `defaults/cafe/picture`-style IDs
-  for `set_default`), and `patch` is the normalised view diff (paths and
-  before/after values) sufficient to reopen the edit. `previewed`
-  (dry-run) issues no receipt and leaves the input untouched.
+  `changed_ids` (placement paths — a picture trim lists
+  `C0/picture/u2` and the derived `C0/picture/gap/trailing`, never a music
+  path — plus `defaults/cafe/picture`-style IDs for `set_default`), and
+  `patch` is the normalised view diff (paths and before/after values)
+  sufficient to reopen the edit. `previewed` (dry-run) issues no receipt
+  and leaves the input untouched.
 - `omissions` lists facts the response could not carry (Section 10.3
   classes), each as `{path, class}`; it is empty when nothing is omitted.
 
@@ -923,9 +1044,9 @@ wire shape and the checker rule), `export-only`, `refused`, `unclaimed`.
 | **Editor**: guarded atomic batches (Section 12) | supported (shape frozen; implementation later) |
 | **Editor**: hand edit ≡ batch diff on reopening | supported as a rule |
 | **Validator**: structure and identity stages | supported |
-| **Validator**: time stage (rational clocks, gaps) | supported |
+| **Validator**: time stage (rational clocks, per-track gaps) | supported |
 | **Validator**: capability stage reported separately | supported |
-| **Validator**: resolution per placement and family | supported |
+| **Validator**: resolution per placement | supported |
 | **Renderer**: declared subset = `gain` effect only, one nested level, local references | supported as a claim boundary; implementation later |
 | **Renderer**: complete render with any unresolved required placement | refused |
 | **Renderer**: unknown effect or producer claim present | refused for that placement (`UNSUPPORTED_EFFECT` / `UNSUPPORTED_PRODUCER`) |
@@ -964,16 +1085,23 @@ contract alone:
 2. both identical and conflicting duplicate `(definition, revision)`
    pairs are rejected before resolution, with a deterministic diagnostic
    distinguishing the two kinds (Section 7);
-3. the Section 8.5 before/after identities, film ranges, source ranges,
-   frame probes, and sample counts (Sections 6, 8);
-4. resolver precedence, no fall-through, and no clamping (Section 8);
+3. the Section 8.5 basis, Step T (picture trim only, black picture gap,
+   music and full PCM unchanged) and Step P (picture pin and picture
+   default only) identities, film ranges, source ranges, frame probes,
+   plate pixels, and sample counts (Sections 6, 8);
+4. resolver precedence, no fall-through, no clamping, digest-claim
+   conflicts, and picture/audio asset separation (Section 8);
 5. every diagnostic code in Section 11.2 is catalogued here and the
    error precedence of Section 7 holds on mixed-fault documents;
 6. unknown extension data and notes survive verbatim, and unsupported
-   effects surface at the capability stage only (Sections 9, 10).
+   effects surface at the capability stage only (Sections 9, 10);
+7. the OTIO 0.18.1 `Clip.2` mapping of Section 5.2 is reversible for
+   every view field, including display name, optional-versus-absent
+   values, speed, status, track identity, note, and extensions;
+8. deliberately shifted, shortened, or muted score placements fail the
+   full-PCM comparison even when total sample count is preserved.
 
-Any freeze change that needs a parallel authoring document, silently
-drops unknown data, or accepts invalid data merely because stock OTIO can
-open it contradicts OCD-6 and must return to the orchestrator before
-implementation.
-
+Any freeze change that needs a parallel authoring document, mirrors one
+track's edits onto another, silently drops unknown data, or accepts
+invalid data merely because stock OTIO can open it contradicts this
+contract and must not ship as this freeze.

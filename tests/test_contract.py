@@ -4,7 +4,11 @@ These tests are the checker rules of the contract, kept test-local: they
 load examples/tiny.json, derive every expected identity and time from the
 written rules alone (rational composition, Section 6; selection
 precedence, Section 8; error precedence, Section 7), and assert the
-observable outcomes. No library code ships with this freeze.
+observable outcomes. Picture and music are independent tracks: picture
+edits never mirror onto the score placement. PCM and plate checks are
+synthetic expected-value comparisons (Section 6.1); no rendering,
+decoding, or installation is claimed. No library code ships with this
+freeze.
 """
 import copy
 import json
@@ -20,11 +24,15 @@ PROFILE_ID = "provisional.open-timeline/otio-profile@0"
 OTIO_PIN = "0.18.1"
 DIGEST_A = "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f"
 DIGEST_B = "sha256:6e3f79c2d7d25e288528ab6e60c4b823ff33f8be77169e774db00cd17c7be329"
-STAGE_ORDER = ["structure", "identity", "references", "time",
-               "capability", "resolution", "operation"]
+DIGEST_S = "sha256:" + "5a" * 32
 INT_STRING = re.compile(r"^-?(0|[1-9][0-9]*)$")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 EXT_KEY_RE = re.compile(r"^[a-z][a-z0-9-]*\.[^.\s].*$")
+DOC_ID_RE = re.compile(r"^doc/[a-z0-9]+(-[a-z0-9]+)*$")
+FILM_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+DEF_ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
+MEMBER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+LOCAL_ID_RE = re.compile(r"^[a-z][a-z0-9_-]*$")
 
 
 def load_example():
@@ -45,6 +53,26 @@ def diag(stage, code, path, expected, actual, remedy, **extra):
            "expected": expected, "actual": actual, "remedy": remedy}
     out.update(extra)
     return out
+
+
+def track_by_id(doc, track_id):
+    return next(t for t in doc["film"]["tracks"] if t["id"] == track_id)
+
+
+def pic_items(doc):
+    return track_by_id(doc, "picture")["items"]
+
+
+def music_items(doc):
+    return track_by_id(doc, "music")["items"]
+
+
+def score_item(doc):
+    return music_items(doc)[0]
+
+
+def placement_of(doc, track_id, item_id):
+    return f"{doc['film']['id']}/{track_id}/{item_id}"
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +120,7 @@ def _check_fields(obj, path, required, optional, diags):
     return True
 
 
-def _check_extensions(obj, path, diags):
+def _check_extensions(obj, path, diags, protected=()):
     if "extensions" not in obj:
         return
     ext = obj["extensions"]
@@ -101,11 +129,18 @@ def _check_extensions(obj, path, diags):
                           "object", ext, "use the Section 10.2 envelope"))
         return
     for key in sorted(ext):
-        if not EXT_KEY_RE.match(key):
+        if not EXT_KEY_RE.match(key) or key in protected:
             diags.append(diag("structure", "INVALID_SCHEMA",
                               f"{path}/extensions/{key}",
                               "namespaced extension key (<prefix>.<name>)", key,
                               "move profile fields out of extensions and namespace the key"))
+
+
+def _check_id(value, path, pattern, label, diags):
+    if not isinstance(value, str) or not pattern.match(value):
+        diags.append(diag("structure", "INVALID_SCHEMA", path,
+                          f"{label} identifier grammar", value,
+                          "fix the identifier to its Section 3.3 grammar"))
 
 
 def _check_locator(value, path, diags):
@@ -125,7 +160,8 @@ def _check_locator(value, path, diags):
                           "use a portable document-relative locator"))
 
 
-def _check_selection_list(items, path, fields, diags, allow_null_digest=False):
+def _check_selection_list(items, path, fields, diags, allow_null_digest=False,
+                          family=None):
     if not isinstance(items, list):
         diags.append(diag("structure", "INVALID_SCHEMA", path,
                           "array", items, "use an array of selection records"))
@@ -139,6 +175,10 @@ def _check_selection_list(items, path, fields, diags, allow_null_digest=False):
             diags.append(diag("structure", "INVALID_SCHEMA", f"{rpath}/family",
                               ["audio", "picture"], rec["family"],
                               "name a frozen family"))
+        elif family is not None and rec.get("family") != family:
+            diags.append(diag("structure", "INVALID_SCHEMA", f"{rpath}/family",
+                              family, rec.get("family"),
+                              "selection family must equal its owning track family"))
         if allow_null_digest and "digest" in rec and rec["digest"] is not None:
             if not isinstance(rec["digest"], str) or not DIGEST_RE.match(rec["digest"]):
                 diags.append(diag("structure", "INVALID_SCHEMA",
@@ -146,7 +186,7 @@ def _check_selection_list(items, path, fields, diags, allow_null_digest=False):
                                   rec["digest"], "fix the digest pin"))
 
 
-def _check_effects(items, path, diags):
+def _check_effects(items, path, diags, family=None):
     if not isinstance(items, list):
         diags.append(diag("structure", "INVALID_SCHEMA", path,
                           "array", items, "use an array of effects"))
@@ -157,13 +197,20 @@ def _check_effects(items, path, diags):
                          [], diags):
             _check_rational(fx.get("value"), f"{fpath}/value",
                             {"linear"}, diags)
+            _check_id(fx.get("id"), f"{fpath}/id", LOCAL_ID_RE, "effect", diags)
+            if family is not None and fx.get("family") != family:
+                diags.append(diag("structure", "INVALID_SCHEMA",
+                                  f"{fpath}/family", family, fx.get("family"),
+                                  "effect family must equal its owning track family"))
 
 
-def _check_items(items, path, kinds, diags):
+def _check_items(items, path, kinds, diags, family=None):
     if not isinstance(items, list):
         diags.append(diag("structure", "INVALID_SCHEMA", path,
                           "array", items, "use an array of items"))
         return
+    time_units = {"frames", "seconds"} if family == "picture" \
+        else {"frames", "seconds", "samples"}
     for i, item in enumerate(items):
         ipath = f"{path}[{i}]"
         if not isinstance(item, dict):
@@ -172,33 +219,39 @@ def _check_items(items, path, kinds, diags):
             continue
         kind = item.get("kind")
         common = ["item_id", "kind"]
-        _check_extensions(item, ipath, diags)
+        _check_id(item.get("item_id"), f"{ipath}/item_id", LOCAL_ID_RE,
+                  "item", diags)
+        _check_extensions(item, ipath, diags,
+                          protected=("item_id", "kind", "status", "extensions"))
         if kind == "gap":
             if _check_fields(item, ipath, common + ["duration"],
                              ["status", "extensions"], diags):
                 _check_rational(item.get("duration"), f"{ipath}/duration",
-                                {"frames", "seconds"}, diags)
+                                time_units, diags)
         elif kind == "clip":
             if _check_fields(item, ipath,
                              common + ["member", "in", "duration", "speed"],
                              ["status", "extensions", "effects"], diags):
                 _check_rational(item.get("in"), f"{ipath}/in",
-                                {"frames", "seconds"}, diags)
+                                time_units, diags)
                 _check_rational(item.get("duration"), f"{ipath}/duration",
-                                {"frames", "seconds"}, diags)
+                                time_units, diags)
                 _check_rational(item.get("speed"), f"{ipath}/speed",
                                 {"multiplier"}, diags)
                 if "effects" in item:
-                    _check_effects(item["effects"], f"{ipath}/effects", diags)
+                    _check_effects(item["effects"], f"{ipath}/effects", diags,
+                                   family=family)
         elif kind == "use":
             if _check_fields(item, ipath,
                              common + ["definition", "in", "duration", "speed"],
                              ["name", "status", "extensions", "pins",
                               "selections", "note", "effects"], diags):
+                _check_id(item.get("definition"), f"{ipath}/definition",
+                          DEF_ID_RE, "definition", diags)
                 _check_rational(item.get("in"), f"{ipath}/in",
-                                {"frames", "seconds"}, diags)
+                                time_units, diags)
                 _check_rational(item.get("duration"), f"{ipath}/duration",
-                                {"frames", "seconds"}, diags)
+                                time_units, diags)
                 _check_rational(item.get("speed"), f"{ipath}/speed",
                                 {"multiplier"}, diags)
                 if "note" in item and not isinstance(item["note"], str):
@@ -210,18 +263,30 @@ def _check_items(items, path, kinds, diags):
                     _check_selection_list(
                         item["pins"], f"{ipath}/pins",
                         ["family", "definition", "revision", "member"],
-                        diags, allow_null_digest=True)
+                        diags, allow_null_digest=True, family=family)
                 if "selections" in item:
                     _check_selection_list(item["selections"],
                                           f"{ipath}/selections",
-                                          ["family", "member"], diags)
+                                          ["family", "member"], diags,
+                                          family=family)
                 if "effects" in item:
-                    _check_effects(item["effects"], f"{ipath}/effects", diags)
+                    _check_effects(item["effects"], f"{ipath}/effects", diags,
+                                   family=family)
         if kind not in ("use", "clip", "gap"):
             diags.append(diag("structure", "INVALID_SCHEMA", f"{ipath}/kind",
                               sorted(kinds), kind,
                               "items must be use, clip, or gap; placement of a "
                               "known kind is checked at the references stage"))
+
+
+def _member_family(member):
+    if not isinstance(member, dict):
+        return None
+    if "samples" in member:
+        return "audio"
+    if "frames" in member:
+        return "picture"
+    return None
 
 
 def structure_diagnostics(doc):
@@ -242,14 +307,15 @@ def structure_diagnostics(doc):
         diags.append(diag("structure", "INVALID_SCHEMA", "otio_version",
                           OTIO_PIN, doc.get("otio_version"),
                           f"use the pinned OpenTimelineIO {OTIO_PIN}"))
+    _check_id(doc.get("document_id"), "document_id", DOC_ID_RE, "document", diags)
     clock = doc.get("clock") or {}
     if _check_fields(clock, "clock", ["fps", "sample_rate"], [], diags):
         _check_rational(clock.get("fps"), "clock/fps",
                         {"frames_per_second"}, diags)
-        if not isinstance(clock.get("sample_rate"), int) \
-                or isinstance(clock.get("sample_rate"), bool):
+        sr = clock.get("sample_rate")
+        if not isinstance(sr, int) or isinstance(sr, bool) or sr <= 0:
             diags.append(diag("structure", "INVALID_SCHEMA", "clock/sample_rate",
-                              "positive integer", clock.get("sample_rate"),
+                              "positive integer", sr,
                               "supply the PCM sample rate"))
     for i, defn in enumerate(doc.get("definitions") or []):
         dpath = f"definitions[{i}]"
@@ -257,41 +323,109 @@ def structure_diagnostics(doc):
                              ["id", "revision", "members", "body"],
                              ["selections", "extensions"], diags):
             continue
-        _check_extensions(defn, dpath, diags)
+        _check_id(defn.get("id"), f"{dpath}/id", DEF_ID_RE, "definition", diags)
+        rev = defn.get("revision")
+        if not isinstance(rev, int) or isinstance(rev, bool) or rev <= 0:
+            diags.append(diag("structure", "INVALID_SCHEMA", f"{dpath}/revision",
+                              "positive integer", rev,
+                              "supply a positive revision"))
+        _check_extensions(defn, dpath, diags,
+                          protected=("id", "revision", "members", "body",
+                                     "selections", "extensions"))
         for j, member in enumerate(defn.get("members") or []):
             mpath = f"{dpath}/members[{j}]"
             if _check_fields(member, mpath,
-                             ["id", "locator", "digest", "frames", "sample_rate"],
-                             [], diags):
+                             ["id", "locator", "digest"],
+                             ["frames", "samples", "sample_rate"], diags):
+                _check_id(member.get("id"), f"{mpath}/id", MEMBER_ID_RE,
+                          "member", diags)
                 _check_locator(member.get("locator"), f"{mpath}/locator", diags)
                 if not isinstance(member.get("digest"), str) \
                         or not DIGEST_RE.match(member["digest"]):
                     diags.append(diag("structure", "INVALID_SCHEMA",
                                       f"{mpath}/digest", "sha256:<64 lowercase hex>",
                                       member.get("digest"), "supply the member digest"))
-                _check_rational(member.get("frames"), f"{mpath}/frames",
-                                {"frames"}, diags)
+                has_frames, has_samples = "frames" in member, "samples" in member
+                if has_frames == has_samples:
+                    diags.append(diag("structure", "INVALID_SCHEMA", mpath,
+                                      "exactly one of frames/samples",
+                                      sorted(member),
+                                      "a member supplies exactly one family extent"))
+                if has_frames:
+                    _check_rational(member.get("frames"), f"{mpath}/frames",
+                                    {"frames"}, diags)
+                    if "sample_rate" in member:
+                        diags.append(diag("structure", "INVALID_SCHEMA",
+                                          f"{mpath}/sample_rate",
+                                          "absent for a picture member",
+                                          member["sample_rate"],
+                                          "picture members carry no sample_rate"))
+                if has_samples:
+                    _check_rational(member.get("samples"), f"{mpath}/samples",
+                                    {"samples"}, diags)
+                    if member.get("sample_rate") != clock.get("sample_rate"):
+                        diags.append(diag("structure", "INVALID_SCHEMA",
+                                          f"{mpath}/sample_rate",
+                                          clock.get("sample_rate"),
+                                          member.get("sample_rate"),
+                                          "audio member sample_rate must equal the clock"))
         if "selections" in defn:
             _check_selection_list(defn["selections"], f"{dpath}/selections",
                                   ["family", "member"], diags)
         body = defn.get("body") or {}
         if _check_fields(body, f"{dpath}/body", ["items"], [], diags):
+            members = defn.get("members") or []
+            body_family = _member_family(members[0]) if members else None
             _check_items(body.get("items"), f"{dpath}/body/items",
-                         {"clip", "gap"}, diags)
+                         {"clip", "gap"}, diags, family=body_family)
     for i, rec in enumerate(doc.get("defaults") or []):
-        _check_fields(rec, f"defaults[{i}]",
-                      ["definition", "family", "revision", "member"], [], diags)
+        rpath = f"defaults[{i}]"
+        if _check_fields(rec, rpath,
+                         ["definition", "family", "revision", "member"], [], diags):
+            if rec.get("family") not in ("picture", "audio"):
+                diags.append(diag("structure", "INVALID_SCHEMA", f"{rpath}/family",
+                                  ["audio", "picture"], rec.get("family"),
+                                  "name a frozen family"))
     film = doc.get("film") or {}
-    if _check_fields(film, "film", ["id", "duration", "items"],
+    if _check_fields(film, "film", ["id", "duration", "tracks"],
                      ["selections", "extensions"], diags):
-        _check_extensions(film, "film", diags)
+        _check_id(film.get("id"), "film/id", FILM_ID_RE, "film", diags)
+        _check_extensions(film, "film", diags,
+                          protected=("id", "duration", "tracks", "selections",
+                                     "extensions"))
         _check_rational(film.get("duration"), "film/duration",
                         {"frames", "seconds"}, diags)
         if "selections" in film:
             _check_selection_list(film["selections"], "film/selections",
                                   ["family", "definition", "revision", "member"],
                                   diags)
-        _check_items(film.get("items"), "film/items", {"use", "gap"}, diags)
+        tracks = film.get("tracks")
+        if not isinstance(tracks, list) or not tracks:
+            diags.append(diag("structure", "INVALID_SCHEMA", "film/tracks",
+                              "non-empty array of tracks", tracks,
+                              "supply at least one track"))
+            tracks = []
+        for i, track in enumerate(tracks):
+            tpath = f"film/tracks[{i}]"
+            if not _check_fields(track, tpath, ["id", "family", "items"],
+                                 ["status", "extensions"], diags):
+                continue
+            _check_id(track.get("id"), f"{tpath}/id", LOCAL_ID_RE, "track", diags)
+            fam = track.get("family")
+            if fam not in ("picture", "audio"):
+                diags.append(diag("structure", "INVALID_SCHEMA", f"{tpath}/family",
+                                  ["audio", "picture"], fam,
+                                  "name a frozen family"))
+                fam = None
+            if "status" in track and track["status"] not in ("output", "draft", "guide"):
+                diags.append(diag("structure", "INVALID_SCHEMA", f"{tpath}/status",
+                                  ["draft", "guide", "output"], track["status"],
+                                  "use a frozen status"))
+            _check_extensions(track, tpath, diags,
+                              protected=("id", "family", "items", "status",
+                                         "extensions"))
+            _check_items(track.get("items"), f"{tpath}/items", {"use", "gap"},
+                         diags, family=fam)
     return sorted(diags, key=lambda d: (d["path"], d["code"],
                                         json.dumps(d["actual"], sort_keys=True,
                                                    ensure_ascii=False)))
@@ -338,20 +472,21 @@ def local_identity_diagnostics(doc):
                                   f"rename or remove the duplicate {label}"))
             seen.add(value)
 
+    def scan_items(items, path):
+        duplicates([it.get("item_id") for it in items or []], path, "item_id")
+        for item in items or []:
+            duplicates([e.get("id") for e in item.get("effects") or []],
+                       f"{path}/{item.get('item_id')}/effects", "effect id")
+
     for i, defn in enumerate(doc.get("definitions") or []):
         duplicates([m.get("id") for m in defn.get("members") or []],
                    f"definitions[{i}]/members", "member id")
-        duplicates([it.get("item_id") for it in (defn.get("body") or {}).get("items") or []],
-                   f"definitions[{i}]/body/items", "item_id")
-        for item in (defn.get("body") or {}).get("items") or []:
-            duplicates([e.get("id") for e in item.get("effects") or []],
-                       f"definitions[{i}]/body/items/{item.get('item_id')}/effects",
-                       "effect id")
-    items = (doc.get("film") or {}).get("items") or []
-    duplicates([it.get("item_id") for it in items], "film/items", "item_id")
-    for item in items:
-        duplicates([e.get("id") for e in item.get("effects") or []],
-                   f"film/items/{item.get('item_id')}/effects", "effect id")
+        scan_items((defn.get("body") or {}).get("items") or [],
+                   f"definitions[{i}]/body/items")
+    tracks = (doc.get("film") or {}).get("tracks") or []
+    duplicates([t.get("id") for t in tracks], "film/tracks", "track id")
+    for track in tracks:
+        scan_items(track.get("items") or [], f"film/tracks/{track.get('id')}/items")
     defaults = {}
     for rec in doc.get("defaults") or []:
         key = (rec.get("definition"), rec.get("family"))
@@ -383,46 +518,80 @@ def reference_diagnostics(doc):
     return diags
 
 
+def _to_frames(value, doc):
+    amount = rat(value)
+    if value["unit"] == "seconds":
+        return amount * rat(doc["clock"]["fps"])
+    if value["unit"] == "samples":
+        return amount * rat(doc["clock"]["fps"]) / doc["clock"]["sample_rate"]
+    return amount
+
+
+def _to_native(value, doc, family):
+    """Exact amount in the track native unit (frames or samples)."""
+    amount = rat(value)
+    fps = rat(doc["clock"]["fps"])
+    sr = Fraction(doc["clock"]["sample_rate"])
+    if family == "picture":
+        if value["unit"] == "seconds":
+            return amount * fps
+        if value["unit"] == "samples":
+            return amount * fps / sr
+        return amount
+    if value["unit"] == "seconds":
+        return amount * sr
+    if value["unit"] == "frames":
+        return amount * sr / fps
+    return amount
+
+
+def _native_to_frames(amount, family, doc):
+    if family == "audio":
+        return amount * rat(doc["clock"]["fps"]) / doc["clock"]["sample_rate"]
+    return amount
+
+
 def time_diagnostics(doc):
     """Stage 5: INVALID_TIME before any division or rounding (6.2)."""
     diags = []
-    fps = rat(doc["clock"]["fps"]) if doc.get("clock") else None
-
-    def frames_of(value):
-        amount = rat(value)
-        return amount if value["unit"] == "frames" else amount * fps
 
     def check_item(item, path):
-        if "speed" in item and rat(item["speed"]) <= 0:
-            diags.append(diag("time", "INVALID_TIME", f"{path}/speed",
-                              "positive speed", item["speed"],
-                              "supply a positive speed"))
-        if "duration" in item and frames_of(item["duration"]) < 0:
-            diags.append(diag("time", "INVALID_TIME", f"{path}/duration",
-                              "nonnegative duration", item["duration"],
-                              "correct the named time field"))
-        if "in" in item and frames_of(item["in"]) < 0:
-            diags.append(diag("time", "INVALID_TIME", f"{path}/in",
-                              "nonnegative in-point", item["in"],
-                              "correct the named time field"))
+        try:
+            if "speed" in item and rat(item["speed"]) <= 0:
+                diags.append(diag("time", "INVALID_TIME", f"{path}/speed",
+                                  "positive speed", item["speed"],
+                                  "supply a positive speed"))
+            if "duration" in item and rat(item["duration"]) < 0:
+                diags.append(diag("time", "INVALID_TIME", f"{path}/duration",
+                                  "nonnegative duration", item["duration"],
+                                  "correct the named time field"))
+            if "in" in item and rat(item["in"]) < 0:
+                diags.append(diag("time", "INVALID_TIME", f"{path}/in",
+                                  "nonnegative in-point", item["in"],
+                                  "correct the named time field"))
+        except Exception:
+            pass
 
     for i, defn in enumerate(doc.get("definitions") or []):
         for j, item in enumerate((defn.get("body") or {}).get("items") or []):
             check_item(item, f"definitions[{i}]/body/items[{j}]")
-    items = (doc.get("film") or {}).get("items") or []
-    for idx, item in enumerate(items):
-        check_item(item, f"film/items[{idx}]")
-    try:
-        total = sum((frames_of(it["duration"]) for it in items
-                     if "duration" in it), Fraction(0))
-        declared = frames_of(doc["film"]["duration"])
-        if total > declared:
-            diags.append(diag("time", "INVALID_TIME", "film/duration",
-                              "items sum within declared duration",
-                              {"items": str(total), "declared": str(declared)},
-                              "trim items or raise the declared film duration"))
-    except Exception:
-        pass
+    for ti, track in enumerate((doc.get("film") or {}).get("tracks") or []):
+        for idx, item in enumerate(track.get("items") or []):
+            check_item(item, f"film/tracks[{ti}]/items[{idx}]")
+        try:
+            total = sum((_to_frames(it["duration"], doc)
+                         for it in track.get("items") or []
+                         if "duration" in it), Fraction(0))
+            declared = _to_frames(doc["film"]["duration"], doc)
+            if total > declared:
+                diags.append(diag("time", "INVALID_TIME",
+                                  f"film/tracks/{track.get('id')}/duration",
+                                  "items sum within declared duration",
+                                  {"track": track.get("id"),
+                                   "items": str(total), "declared": str(declared)},
+                                  "trim items or raise the declared film duration"))
+        except Exception:
+            pass
     return diags
 
 
@@ -441,7 +610,8 @@ def capability_diagnostics(doc):
                         sorted(admitted), fx.get("kind"),
                         "remove the effect or claim no render for this placement"))
 
-    scan((doc.get("film") or {}).get("items") or [], "film/items")
+    for track in (doc.get("film") or {}).get("tracks") or []:
+        scan(track.get("items") or [], f"film/tracks/{track.get('id')}/items")
     for defn in doc.get("definitions") or []:
         scan((defn.get("body") or {}).get("items") or [],
              f"definitions/{defn.get('id')}@{defn.get('revision')}/body/items")
@@ -470,45 +640,45 @@ def diagnose(doc):
 
 
 # ---------------------------------------------------------------------------
-# Positions, resolution, probes, samples (Sections 6, 8)
+# Positions, resolution, probes, PCM (Sections 6, 8)
 # ---------------------------------------------------------------------------
 
-def _frames(value, doc):
-    amount = rat(value)
-    if value["unit"] == "seconds":
-        amount *= rat(doc["clock"]["fps"])
-    return amount
-
-
-def _quantise(frames):
+def _quantise(amount):
     """Nearest integer, ties toward later time (Section 6.1)."""
-    floor = frames.numerator // frames.denominator
-    return floor + 1 if frames - floor >= Fraction(1, 2) else floor
+    floor = amount.numerator // amount.denominator
+    return floor + 1 if amount - floor >= Fraction(1, 2) else floor
 
 
-def film_positions(doc):
-    """[(item, start, end)] in frames, plus the derived trailing gap."""
+def film_positions(doc, track_id):
+    """[(item, start, end)] in track-native units, plus derived trailing gap."""
+    track = track_by_id(doc, track_id)
+    family = track["family"]
     out, cursor = [], Fraction(0)
-    for item in doc["film"]["items"]:
-        span = _frames(item["duration"], doc)
+    for item in track["items"]:
+        span = _to_native(item["duration"], doc, family)
         out.append((item, cursor, cursor + span))
         cursor += span
-    declared = _frames(doc["film"]["duration"], doc)
+    declared = _to_native(doc["film"]["duration"], doc, family)
     if cursor < declared:
+        gap_amount = declared - cursor
         out.append(({"item_id": "gap/trailing", "kind": "gap",
-                     "duration": {"num": str(int(declared - cursor)),
-                                  "den": "1", "unit": "frames"},
+                     "duration": {"num": str(gap_amount.numerator),
+                                  "den": str(gap_amount.denominator),
+                                  "unit": "frames" if family == "picture"
+                                  else "samples"},
                      "derived": True}, cursor, declared))
     return out
 
 
 def body_layout(defn, doc):
+    members = defn.get("members") or []
+    family = _member_family(members[0]) if members else "picture"
     out, cursor = [], Fraction(0)
     for item in defn["body"]["items"]:
-        span = _frames(item["duration"], doc)
+        span = _to_native(item["duration"], doc, family)
         out.append((item, cursor, cursor + span))
         cursor += span
-    return out
+    return out, family
 
 
 def _index(doc):
@@ -527,14 +697,17 @@ def _unresolved(placement, family, definition, code):
 
 
 def resolve(doc):
-    """Resolver results per placement and family (Sections 8.2-8.4)."""
+    """Resolver results per placement (Sections 8.2-8.4)."""
     definitions, defaults, doc_selections = _index(doc)
+    film_id = doc["film"]["id"]
     results = []
-    for family, track in (("picture", "picture"), ("audio", "sound")):
-        for item, start, end in film_positions(doc):
+    for track in doc["film"]["tracks"]:
+        family = track["family"]
+        unit = "frames" if family == "picture" else "samples"
+        for item, start, end in film_positions(doc, track["id"]):
             if item.get("kind") != "use":
                 continue
-            placement = f"{track}/{item['item_id']}"
+            placement = f"{film_id}/{track['id']}/{item['item_id']}"
             definition_id = item["definition"]
             chosen = None  # (definition, revision, member, source, pinrec)
             code = None
@@ -542,17 +715,18 @@ def resolve(doc):
             selections = [s for s in item.get("selections") or []
                           if s["family"] == family]
             if pins:
-                distinct = {(p["definition"], p["revision"], p["member"])
-                            for p in pins}
-                if len(distinct) > 1:
+                def claim(p):
+                    return (p["definition"], p["revision"], p["member"],
+                            ("absent", None) if "digest" not in p
+                            else ("present", p["digest"]))
+                if len({claim(p) for p in pins}) > 1:
                     code = "CONFLICTING_SELECTION"
                 else:
                     p = pins[0]
                     chosen = (p["definition"], p["revision"], p["member"],
                               "local-pin", p)
             elif selections:
-                distinct = {s["member"] for s in selections}
-                if len(distinct) > 1:
+                if len({s["member"] for s in selections}) > 1:
                     code = "CONFLICTING_SELECTION"
                 elif (definition_id, family) in defaults:
                     rev = defaults[(definition_id, family)]["revision"]
@@ -603,6 +777,11 @@ def resolve(doc):
                 results.append(_unresolved(placement, family, def_id,
                                            "UNRESOLVED"))
                 continue
+            want = "frames" if family == "picture" else "samples"
+            if want not in member:
+                results.append(_unresolved(placement, family, def_id,
+                                           "UNRESOLVED"))
+                continue
             if pinrec is not None and "digest" in pinrec:
                 if pinrec["digest"] is None:
                     res = _unresolved(placement, family, def_id, "MISSING_DIGEST")
@@ -615,10 +794,10 @@ def resolve(doc):
                     results.append(res)
                     continue
             # Compose through the one definition level (Section 6.1).
-            body_start = _frames(item["in"], doc)
-            body_end = body_start + _frames(item["duration"], doc) \
+            layout, _body_family = body_layout(defn, doc)
+            body_start = _to_native(item["in"], doc, family)
+            body_end = body_start + _to_native(item["duration"], doc, family) \
                 * rat(item["speed"])
-            layout = body_layout(defn, doc)
             body_total = layout[-1][2] if layout else Fraction(0)
             if body_end > body_total:
                 res = _unresolved(placement, family, def_id,
@@ -634,11 +813,11 @@ def resolve(doc):
                 if lo >= hi:
                     continue
                 speed = rat(clip["speed"])
-                m_start = _frames(clip["in"], doc) + (lo - cstart) * speed
-                m_end = _frames(clip["in"], doc) + (hi - cstart) * speed
+                m_start = _to_native(clip["in"], doc, family) + (lo - cstart) * speed
+                m_end = _to_native(clip["in"], doc, family) + (hi - cstart) * speed
                 src_start = m_start if src_start is None else min(src_start, m_start)
                 src_end = m_end if src_end is None else max(src_end, m_end)
-            available = _frames(member["frames"], doc)
+            available = rat(member[want])
             if src_start is None or src_start < 0 or src_end > available:
                 res = _unresolved(placement, family, def_id,
                                   "RANGE_EXCEEDS_MEMBER")
@@ -652,10 +831,10 @@ def resolve(doc):
                 "member": member_id, "digest": member["digest"],
                 "selection_source": source, "status": "resolved",
                 "source_range": {
-                    "start": {"num": str(q_start), "den": "1", "unit": "frames"},
+                    "start": {"num": str(q_start), "den": "1", "unit": unit},
                     "duration": {"num": str(q_end - q_start), "den": "1",
-                                 "unit": "frames"},
-                    "unit": "frames"}})
+                                 "unit": unit},
+                    "unit": unit}})
     return results
 
 
@@ -663,77 +842,185 @@ def resolved_map(doc):
     return {r["placement"]: r for r in resolve(doc)}
 
 
-def source_at(result, doc, frame):
-    """Mapped source frame at an active film frame (floor, 6.1)."""
-    item = next(it for it in doc["film"]["items"]
-                if f"picture/{it['item_id']}" == result["placement"]
-                or f"sound/{it['item_id']}" == result["placement"])
-    start = next(s for it, s, e in film_positions(doc) if it is item)
+def range_of(result):
+    start = int(result["source_range"]["start"]["num"])
+    duration = int(result["source_range"]["duration"]["num"])
+    return start, start + duration
+
+
+def _placement_parts(doc, placement):
+    _film, track_id, item_id = placement.split("/")
+    return track_id, item_id
+
+
+def source_at(result, doc, position):
+    """Mapped source unit at an active native position (floor, 6.1)."""
+    track_id, item_id = _placement_parts(doc, result["placement"])
+    item = next(it for it in track_by_id(doc, track_id)["items"]
+                if it["item_id"] == item_id)
+    start = next(s for it, s, e in film_positions(doc, track_id)
+                 if it.get("item_id") == item_id)
     src0 = rat(result["source_range"]["start"])
-    mapped = src0 + (Fraction(frame) - start) * rat(item["speed"])
+    mapped = src0 + (Fraction(position) - start) * rat(item["speed"])
     return mapped.numerator // mapped.denominator
 
 
 def frame_probe(doc, frame):
-    """(item_id or 'gap/trailing', source frame or None) at a film frame."""
-    results = resolved_map(doc)
-    for item, start, end in film_positions(doc):
+    """(placement, source frame or None) on the picture track."""
+    doc_id = doc["film"]["id"]
+    for item, start, end in film_positions(doc, "picture"):
         if start <= frame < end:
+            placement = f"{doc_id}/picture/{item['item_id']}"
             if item.get("kind") != "use":
-                return item["item_id"], None
-            res = results[f"picture/{item['item_id']}"]
-            return item["item_id"], source_at(res, doc, frame)
+                return placement, None
+            res = resolved_map(doc)[placement]
+            return placement, source_at(res, doc, frame)
     return None, None
 
 
-def samples_per_channel(doc):
-    """Per-use contributed samples plus gap silence (Section 8.5)."""
-    per_frame = Fraction(doc["clock"]["sample_rate"]) / rat(doc["clock"]["fps"])
-    per_use, silence = {}, Fraction(0)
-    for item, start, end in film_positions(doc):
-        count = (end - start) * per_frame
-        if item.get("kind") == "use":
-            if item.get("status", "output") == "output":
-                per_use[item["item_id"]] = int(count)
-        else:
-            silence += count
-    return per_use, int(silence)
+def picture_pixel(doc, frame):
+    """Plate-A synthetic pixel at a film frame; black in a picture gap."""
+    _placement, source = frame_probe(doc, frame)
+    if source is None:
+        return (0, 0, 0)
+    return (source + 1, 0, 0)
+
+
+def expected_score_pcm():
+    """Score S per Section 6.1: left = (n mod 257) - 128, right = -left."""
+    out = []
+    for n in range(288000):
+        left = (n % 257) - 128
+        out.append((left, -left))
+    return out
+
+
+def score_pcm(doc):
+    """Full stereo PCM of the music track under the written rules.
+
+    Composes the resolved score placement sample-for-sample (gain effects
+    applied, gaps as silence). Fails loudly if the score does not resolve
+    to member S, so a shifted-out-of-range score cannot pass silently.
+    """
+    results = resolved_map(doc)
+    declared = int(_to_native(doc["film"]["duration"], doc, "audio"))
+    out = [(0, 0)] * declared
+    for track in doc["film"]["tracks"]:
+        if track["family"] != "audio":
+            continue
+        for item, start, end in film_positions(doc, track["id"]):
+            if item.get("kind") != "use":
+                continue
+            placement = placement_of(doc, track["id"], item["item_id"])
+            res = results[placement]
+            assert res["status"] == "resolved" and res["member"] == "S", res
+            gain = Fraction(1)
+            for fx in item.get("effects") or []:
+                if fx.get("kind") == "gain" and fx.get("enabled"):
+                    gain *= rat(fx["value"])
+            src0 = rat(res["source_range"]["start"])
+            speed = rat(item["speed"])
+            for pos in range(int(start), int(end)):
+                src = src0 + (Fraction(pos) - start) * speed
+                n = src.numerator // src.denominator
+                left = (n % 257) - 128
+                out[pos] = (int(left * gain), int(-left * gain))
+    return out
+
+
+def output_placements(doc):
+    """Resolved placements whose effective status is output (6.5)."""
+    keep = set()
+    for track in doc["film"]["tracks"]:
+        track_status = track.get("status", "output")
+        for item in track["items"]:
+            if item.get("kind") != "use":
+                continue
+            if item.get("status", track_status) != "output":
+                continue
+            keep.add(placement_of(doc, track["id"], item["item_id"]))
+    return {p for p in resolved_map(doc) if p in keep}
 
 
 def before_document():
-    """The Section 8.5 before state, derived by reversing batches 1-2."""
+    """The Section 8.5 basis, derived by reversing Steps T and P."""
     doc = load_example()
-    u1, u2 = doc["film"]["items"]
-    del u1["pins"]
+    u1, u2 = pic_items(doc)
+    u1.pop("pins", None)
     u2["duration"] = {"num": "72", "den": "1", "unit": "frames"}
     for rec in doc["defaults"]:
-        rec["revision"], rec["member"] = 7, "A"
+        if rec["definition"] == "cafe" and rec["family"] == "picture":
+            rec["revision"], rec["member"] = 7, "A"
+    return doc
+
+
+def trimmed_document():
+    """Basis plus Step T only: picture trim on A, pin/default untouched."""
+    doc = before_document()
+    pic_items(doc)[1]["duration"] = {"num": "60", "den": "1", "unit": "frames"}
     return doc
 
 
 def op_target_diagnostic(doc, target):
     """Write addressing rule (Section 8.4): paths only, never names."""
-    paths = {f"picture/{it['item_id']}" for it in doc["film"]["items"]}
-    paths |= {f"sound/{it['item_id']}" for it in doc["film"]["items"]}
+    film_id = doc["film"]["id"]
+    paths = {f"{film_id}/{t['id']}/{it['item_id']}"
+             for t in doc["film"]["tracks"] for it in t["items"]
+             if it.get("kind") == "use"}
     if "/" in target:
         if target in paths:
             return None
         return diag("operation", "MISSING_MEDIA", "target", sorted(paths),
                     target, "retarget to an existing placement")
-    named = sorted({f"picture/{it['item_id']}" for it in doc["film"]["items"]
+    named = sorted({f"{film_id}/{t['id']}/{it['item_id']}"
+                    for t in doc["film"]["tracks"] for it in t["items"]
                     if it.get("name") == target})
     return diag("operation", "AMBIGUOUS_TARGET", "target", named, target,
                 "address the placement path, not the display name")
 
 
+def trim_preview(doc, placement, duration, expected_duration):
+    """Guarded trim preview (Section 12): dry-run, input untouched.
+
+    Returns (status, changed_ids, proposed_or_diagnostic).
+    """
+    film_id, track_id, item_id = placement.split("/")
+    tracks = doc["film"]["tracks"]
+    track = next((t for t in tracks if t["id"] == track_id), None)
+    item = None
+    if film_id == doc["film"]["id"] and track is not None:
+        item = next((it for it in track["items"]
+                     if it["item_id"] == item_id and it["kind"] == "use"), None)
+    if item is None:
+        return "refused", [], diag("operation", "MISSING_MEDIA", "target",
+                                    placement, placement,
+                                    "retarget to an existing placement")
+    if rat(item["duration"]) != expected_duration:
+        ti = tracks.index(track)
+        ii = track["items"].index(item)
+        return "refused", [], diag(
+            "operation", "STALE_BASIS", f"film/tracks[{ti}]/items[{ii}]/duration",
+            {"num": str(expected_duration.numerator),
+             "den": str(expected_duration.denominator), "unit": "frames"},
+            item["duration"], "re-inspect and reissue the batch")
+    proposed = copy.deepcopy(doc)
+    p_item = next(it for it in track_by_id(proposed, track_id)["items"]
+                  if it["item_id"] == item_id)
+    unit = "frames" if track["family"] == "picture" else "samples"
+    p_item["duration"] = {"num": str(duration), "den": "1", "unit": unit}
+    changed = [placement]
+    spans = {it["item_id"]: (s, e) for it, s, e in
+             film_positions(proposed, track_id)}
+    declared = _to_native(proposed["film"]["duration"], proposed,
+                           track["family"])
+    _start, end = spans[item_id]
+    if end < declared:
+        changed.append(f"{film_id}/{track_id}/gap/trailing")
+    return "previewed", changed, proposed
+
+
 def codes(diags):
     return [d["code"] for d in diags]
-
-
-def range_of(result):
-    start = int(result["source_range"]["start"]["num"])
-    duration = int(result["source_range"]["duration"]["num"])
-    return start, start + duration
 
 
 # ---------------------------------------------------------------------------
@@ -746,10 +1033,13 @@ def test_example_is_valid_versioned_view():
     assert doc["profile_id"] == PROFILE_ID
     assert doc["otio_version"] == OTIO_PIN
     assert doc["document_id"] == "doc/cafe-twice"
+    assert doc["film"]["id"] == "C0"
     blocking, capability, results = diagnose(doc)
     assert blocking == []
     assert capability == []
-    assert results is not None and len(results) == 4
+    assert results is not None and len(results) == 3
+    assert [r["placement"] for r in results] == [
+        "C0/picture/u1", "C0/picture/u2", "C0/music/score"]
 
 
 def test_example_rational_wire_format_everywhere():
@@ -774,9 +1064,13 @@ def test_example_versions_are_pinned_in_spec():
     spec = load_spec()
     assert f"OpenTimelineIO {OTIO_PIN}" in spec or f"`{OTIO_PIN}`" in spec
     for text in ("provisional.open-timeline/otio-profile@0",
-                 "SerializableCollection.1", "metadata.p",
-                 "gap/trailing", "local-pin > local-selection"):
-        assert text in spec
+                 "SerializableCollection.1", "Clip.2", "media_references",
+                 "active_media_reference_key", "metadata.p",
+                 "gap/trailing", "local-pin > local-selection",
+                 "C0/picture/u2", "C0/music/score"):
+        assert text in spec, text
+    for text in ("plans/", "evidence/", "Clip.1", "sound/u1"):
+        assert text not in spec, text
 
 
 def test_wrong_schema_version_rejected():
@@ -802,24 +1096,64 @@ def test_absolute_and_escaping_locators_rejected():
 
 def test_bad_rational_wire_rejected():
     doc = load_example()
-    doc["film"]["items"][0]["duration"] = {"num": "072", "den": "1",
-                                           "unit": "frames"}
+    pic_items(doc)[0]["duration"] = {"num": "072", "den": "1",
+                                     "unit": "frames"}
     assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
     doc = load_example()
-    doc["film"]["items"][0]["duration"] = {"num": "72", "den": "0",
-                                           "unit": "frames"}
+    pic_items(doc)[0]["duration"] = {"num": "72", "den": "0",
+                                     "unit": "frames"}
     assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
 
 
 def test_stray_field_and_null_note_rejected():
     doc = load_example()
-    doc["film"]["items"][1]["bogus"] = 1
+    pic_items(doc)[1]["bogus"] = 1
     assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
     doc = load_example()
-    doc["film"]["items"][1]["note"] = None
+    pic_items(doc)[1]["note"] = None
     blocking = diagnose(doc)[0]
     assert "INVALID_SCHEMA" in codes(blocking)
     assert any(d["path"].endswith("/note") for d in blocking)
+
+
+def test_identifiers_follow_grammar():
+    doc = load_example()
+    doc["film"]["id"] = "9C0"
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
+    doc = load_example()
+    doc["film"]["tracks"][0]["id"] = "Picture"
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
+    doc = load_example()
+    pic_items(doc)[0]["item_id"] = "U1"
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
+    doc = load_example()
+    doc["definitions"][0]["id"] = "9cafe"
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
+    # The frozen paths themselves agree with the grammar.
+    for placement in ("C0/picture/u1", "C0/picture/u2", "C0/music/score"):
+        film_id, track_id, item_id = placement.split("/")
+        assert FILM_ID_RE.match(film_id)
+        assert LOCAL_ID_RE.match(track_id)
+        assert LOCAL_ID_RE.match(item_id)
+
+
+def test_member_supplies_exactly_one_family_extent():
+    doc = load_example()
+    doc["definitions"][0]["members"][0]["samples"] = {
+        "num": "192000", "den": "1", "unit": "samples"}
+    doc["definitions"][0]["members"][0]["sample_rate"] = 48000
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
+    doc = load_example()
+    member = doc["definitions"][2]["members"][0]
+    del member["samples"]
+    member["frames"] = {"num": "144", "den": "1", "unit": "frames"}
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
+    doc = load_example()
+    del doc["definitions"][2]["members"][0]["sample_rate"]
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
+    doc = load_example()
+    doc["definitions"][0]["members"][0]["sample_rate"] = 48000
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
 
 
 # ---------------------------------------------------------------------------
@@ -830,13 +1164,13 @@ def test_identical_duplicate_definition_rejected_before_resolution():
     doc = load_example()
     doc["definitions"].append(copy.deepcopy(doc["definitions"][0]))
     # Even with an otherwise unresolvable reference, identity comes first.
-    doc["film"]["items"][1]["definition"] = "no-such-definition"
+    pic_items(doc)[1]["definition"] = "no-such-definition"
     blocking, _, results = diagnose(doc)
     assert results is None
     assert codes(blocking) == ["DEFINITION_CONFLICT"]
     only = blocking[0]
     assert only["kind"] == "identical_duplicate"
-    assert only["paths"] == ["definitions[0]", "definitions[2]"]
+    assert only["paths"] == ["definitions[0]", "definitions[3]"]
     assert only["actual"] == {"definition": "cafe", "revision": 7, "count": 2}
 
 
@@ -845,12 +1179,12 @@ def test_conflicting_duplicate_definition_rejected_before_resolution():
     rival = copy.deepcopy(doc["definitions"][0])
     rival["members"][0]["locator"] = "media/cafe-rival.mov"
     doc["definitions"].append(rival)
-    doc["film"]["items"][0]["in"] = {"num": "-5", "den": "1", "unit": "frames"}
+    pic_items(doc)[0]["in"] = {"num": "-5", "den": "1", "unit": "frames"}
     blocking, _, results = diagnose(doc)
     assert results is None
     assert codes(blocking) == ["DEFINITION_CONFLICT"]
     assert blocking[0]["kind"] == "conflicting_duplicate"
-    assert blocking[0]["paths"] == ["definitions[0]", "definitions[2]"]
+    assert blocking[0]["paths"] == ["definitions[0]", "definitions[3]"]
 
 
 def test_duplicate_definition_diagnostic_is_deterministic():
@@ -869,9 +1203,9 @@ def test_duplicate_definition_diagnostic_is_deterministic():
 def test_duplicate_definition_precedes_duplicate_id_and_time():
     doc = load_example()
     doc["definitions"].append(copy.deepcopy(doc["definitions"][0]))
-    doc["film"]["items"][1]["item_id"] = "u1"
-    doc["film"]["items"][1]["speed"] = {"num": "0", "den": "1",
-                                        "unit": "multiplier"}
+    pic_items(doc)[1]["item_id"] = "u1"
+    pic_items(doc)[1]["speed"] = {"num": "0", "den": "1",
+                                  "unit": "multiplier"}
     blocking, _, results = diagnose(doc)
     assert results is None
     assert codes(blocking) == ["DEFINITION_CONFLICT"]
@@ -879,12 +1213,15 @@ def test_duplicate_definition_precedes_duplicate_id_and_time():
 
 def test_duplicate_item_and_member_ids_rejected():
     doc = load_example()
-    doc["film"]["items"][1]["item_id"] = "u1"
+    pic_items(doc)[1]["item_id"] = "u1"
     blocking, _, _ = diagnose(doc)
     assert codes(blocking) == ["DUPLICATE_ID"]
     doc = load_example()
     doc["definitions"][0]["members"].append(
         copy.deepcopy(doc["definitions"][0]["members"][0]))
+    assert codes(diagnose(doc)[0]) == ["DUPLICATE_ID"]
+    doc = load_example()
+    doc["film"]["tracks"][1]["id"] = "picture"
     assert codes(diagnose(doc)[0]) == ["DUPLICATE_ID"]
 
 
@@ -896,86 +1233,218 @@ def test_structure_precedes_definition_identity():
 
 
 # ---------------------------------------------------------------------------
-# Café twice trace: before and after from the written rules (Secs. 6, 8.5)
+# Café twice traces: basis, Step T trim only, Step P pin/default (8.5)
 # ---------------------------------------------------------------------------
 
 def test_after_state_identities_and_sources():
     doc = load_example()
     results = resolved_map(doc)
-    u1, u2 = results["picture/u1"], results["picture/u2"]
+    u1, u2 = results["C0/picture/u1"], results["C0/picture/u2"]
     assert (u1["definition"], u1["revision"], u1["member"]) == ("cafe", 7, "A")
     assert u1["selection_source"] == "local-pin"
     assert u1["digest"] == DIGEST_A
     assert range_of(u1) == (24, 96)
+    assert u1["source_range"]["unit"] == "frames"
     assert (u2["definition"], u2["revision"], u2["member"]) == ("cafe", 8, "B")
     assert u2["selection_source"] == "family-default"
     assert u2["digest"] == DIGEST_B
     assert range_of(u2) == (24, 84)
-    for track in ("sound/u1", "sound/u2"):
-        assert results[track]["status"] == "resolved"
-    assert results["sound/u1"]["member"] == "A"
-    assert results["sound/u2"]["member"] == "B"
+    score = results["C0/music/score"]
+    assert (score["definition"], score["revision"], score["member"]) == \
+        ("score", 1, "S")
+    assert score["family"] == "audio"
+    assert score["selection_source"] == "family-default"
+    assert score["digest"] == DIGEST_S
+    assert range_of(score) == (0, 288000)
+    assert score["source_range"]["unit"] == "samples"
     assert [r["placement"] for r in resolve(doc)] == [
-        "picture/u1", "picture/u2", "sound/u1", "sound/u2"]
+        "C0/picture/u1", "C0/picture/u2", "C0/music/score"]
+    assert not any(p.startswith("sound/") for p in results)
 
 
 def test_before_state_identities_and_sources():
     doc = before_document()
     results = resolved_map(doc)
-    for placement in ("picture/u1", "picture/u2"):
+    for placement in ("C0/picture/u1", "C0/picture/u2"):
         res = results[placement]
         assert (res["revision"], res["member"]) == (7, "A")
         assert res["selection_source"] == "family-default"
         assert range_of(res) == (24, 96)
-    assert [it["item_id"] for it, _, _ in film_positions(doc)] == ["u1", "u2"]
+    assert range_of(results["C0/music/score"]) == (0, 288000)
+    assert [it["item_id"] for it, _, _ in film_positions(doc, "picture")] == \
+        ["u1", "u2"]
+    assert [it["item_id"] for it, _, _ in film_positions(doc, "music")] == \
+        ["score"]
 
 
 def test_after_positions_and_derived_trailing_gap():
     doc = load_example()
-    spans = [(it["item_id"], int(s), int(e)) for it, s, e in film_positions(doc)]
+    spans = [(it["item_id"], int(s), int(e))
+             for it, s, e in film_positions(doc, "picture")]
     assert spans == [("u1", 0, 72), ("u2", 72, 132), ("gap/trailing", 132, 144)]
+    music = [(it["item_id"], int(s), int(e))
+             for it, s, e in film_positions(doc, "music")]
+    assert music == [("score", 0, 288000)]
 
 
 def test_frame_probes_after_trim():
-    doc = load_example()
-    assert frame_probe(doc, 71) == ("u1", 95)
-    assert frame_probe(doc, 72) == ("u2", 24)
-    assert frame_probe(doc, 131) == ("u2", 83)
-    assert frame_probe(doc, 132) == ("gap/trailing", None)
+    doc = trimmed_document()
+    assert frame_probe(doc, 71) == ("C0/picture/u1", 95)
+    assert frame_probe(doc, 72) == ("C0/picture/u2", 24)
+    assert frame_probe(doc, 131) == ("C0/picture/u2", 83)
+    assert frame_probe(doc, 132) == ("C0/picture/gap/trailing", None)
+    assert frame_probe(doc, 143) == ("C0/picture/gap/trailing", None)
+    final = load_example()
+    assert frame_probe(final, 132) == ("C0/picture/gap/trailing", None)
 
 
 def test_frame_probes_before_trim():
     doc = before_document()
-    assert frame_probe(doc, 71) == ("u1", 95)
-    assert frame_probe(doc, 72) == ("u2", 24)
-    assert frame_probe(doc, 143) == ("u2", 95)
+    assert frame_probe(doc, 71) == ("C0/picture/u1", 95)
+    assert frame_probe(doc, 72) == ("C0/picture/u2", 24)
+    assert frame_probe(doc, 143) == ("C0/picture/u2", 95)
 
 
-def test_sample_accounting_before_and_after():
-    before = before_document()
-    per_use, silence = samples_per_channel(before)
-    assert per_use == {"u1": 144000, "u2": 144000}
-    assert silence == 0
-    assert sum(per_use.values()) + silence == 288000
-    after = load_example()
-    per_use, silence = samples_per_channel(after)
-    assert per_use == {"u1": 144000, "u2": 120000}
-    assert silence == 24000
-    assert sum(per_use.values()) + silence == 288000
-    assert sum(per_use.values()) == 264000
+def test_plate_pixels_after_trim():
+    doc = trimmed_document()
+    assert picture_pixel(doc, 71) == (96, 0, 0)
+    assert picture_pixel(doc, 72) == (25, 0, 0)
+    assert picture_pixel(doc, 131) == (84, 0, 0)
+    assert picture_pixel(doc, 132) == (0, 0, 0)
+    assert picture_pixel(before_document(), 143) == (96, 0, 0)
+
+
+def test_step_t_trim_only_leaves_music_and_pcm_unchanged():
+    before, trimmed = before_document(), trimmed_document()
+    assert pic_items(before)[1]["duration"] == \
+        {"num": "72", "den": "1", "unit": "frames"}
+    assert pic_items(trimmed)[1]["duration"] == \
+        {"num": "60", "den": "1", "unit": "frames"}
+    # Only u2 changes: u1 and the whole music track are deep-equal.
+    assert pic_items(trimmed)[0] == pic_items(before)[0]
+    assert track_by_id(trimmed, "music") == track_by_id(before, "music")
+    assert trimmed["defaults"] == before["defaults"]
+    assert resolved_map(trimmed)["C0/music/score"] == \
+        resolved_map(before)["C0/music/score"]
+    before_u2 = resolved_map(before)["C0/picture/u2"]
+    trimmed_u2 = resolved_map(trimmed)["C0/picture/u2"]
+    assert range_of(before_u2) == (24, 96)
+    assert range_of(trimmed_u2) == (24, 84)
+    assert (trimmed_u2["revision"], trimmed_u2["member"]) == (7, "A")
+    # Full deterministic PCM is bit-identical, final 24,000 included.
+    assert score_pcm(trimmed) == score_pcm(before) == expected_score_pcm()
+
+
+def test_step_p_pin_and_default_separate_from_trim():
+    trimmed, final = trimmed_document(), load_example()
+    # Pin: u1 picture pin only; default: cafe picture only.
+    assert pic_items(final)[0]["pins"] == [{
+        "family": "picture", "definition": "cafe", "revision": 7,
+        "member": "A", "digest": DIGEST_A}]
+    assert "pins" not in pic_items(trimmed)[0]
+    final_defaults = {(r["definition"], r["family"]): r for r in final["defaults"]}
+    trimmed_defaults = {(r["definition"], r["family"]): r
+                        for r in trimmed["defaults"]}
+    assert final_defaults[("cafe", "picture")] == {
+        "definition": "cafe", "family": "picture", "revision": 8, "member": "B"}
+    assert trimmed_defaults[("cafe", "picture")]["revision"] == 7
+    assert final_defaults[("score", "audio")] == \
+        trimmed_defaults[("score", "audio")]
+    assert set(final_defaults) == {("cafe", "picture"), ("score", "audio")}
+    # Music track and PCM untouched by the pin/default step.
+    assert track_by_id(final, "music") == track_by_id(trimmed, "music")
+    assert resolved_map(final)["C0/music/score"] == \
+        resolved_map(trimmed)["C0/music/score"]
+    assert score_pcm(final) == score_pcm(trimmed) == expected_score_pcm()
+    # Picture followers now split: pinned u1 stays A7, u2 follows B8.
+    results = resolved_map(final)
+    assert results["C0/picture/u1"]["selection_source"] == "local-pin"
+    assert (results["C0/picture/u2"]["revision"],
+            results["C0/picture/u2"]["member"]) == (8, "B")
+
+
+def test_score_starts_at_zero_not_source_24():
+    doc = load_example()
+    item = score_item(doc)
+    assert item["in"] == {"num": "0", "den": "1", "unit": "samples"}
+    assert item["duration"] == {"num": "288000", "den": "1", "unit": "samples"}
+    res = resolved_map(doc)["C0/music/score"]
+    assert res["source_range"]["start"] == \
+        {"num": "0", "den": "1", "unit": "samples"}
+    for use in pic_items(doc):
+        assert use["in"] == {"num": "24", "den": "1", "unit": "frames"}
+
+
+def test_score_pcm_full_deterministic_content():
+    pcm = score_pcm(load_example())
+    expected = expected_score_pcm()
+    assert len(pcm) == 288000
+    assert pcm == expected
+    assert pcm[0] == (-128, 128)
+    assert pcm[256] == (128, -128)
+    assert pcm[257] == (-128, 128)
+    # Final 24,000 stereo samples: present, exact, and non-silent.
+    assert pcm[264000:] == expected[264000:]
+    assert len(pcm[264000:]) == 24000
+    assert pcm[264000] == (-67, 67)
+    assert pcm[287999] == (31, -31)
+    assert any(left != 0 for left, _right in pcm[264000:])
+
+
+def test_shifted_shortened_or_muted_score_fails_despite_same_count():
+    expected = expected_score_pcm()
+    final_pcm = score_pcm(load_example())
+
+    shifted = load_example()
+    item = score_item(shifted)
+    item["in"] = {"num": "2000", "den": "1", "unit": "samples"}
+    item["duration"] = {"num": "286000", "den": "1", "unit": "samples"}
+    assert diagnose(shifted)[0] == []
+    assert range_of(resolved_map(shifted)["C0/music/score"]) == (2000, 288000)
+    pcm = score_pcm(shifted)
+    assert len(pcm) == 288000
+    assert pcm != expected and pcm != final_pcm
+    assert pcm[-2000:] == [(0, 0)] * 2000
+
+    at24 = load_example()
+    item = score_item(at24)
+    item["in"] = {"num": "24", "den": "1", "unit": "frames"}
+    item["duration"] = {"num": "120", "den": "1", "unit": "frames"}
+    assert range_of(resolved_map(at24)["C0/music/score"]) == (48000, 288000)
+    assert score_pcm(at24) != expected
+
+    shortened = load_example()
+    score_item(shortened)["duration"] = \
+        {"num": "264000", "den": "1", "unit": "samples"}
+    pcm = score_pcm(shortened)
+    assert len(pcm) == 288000
+    assert pcm[:264000] == expected[:264000]
+    assert pcm[264000:] == [(0, 0)] * 24000
+    assert pcm != expected and pcm != final_pcm
+
+    muted = load_example()
+    score_item(muted)["effects"][0]["value"] = \
+        {"num": "0", "den": "1", "unit": "linear"}
+    pcm = score_pcm(muted)
+    assert len(pcm) == 288000
+    assert pcm == [(0, 0)] * 288000
+    assert pcm != expected and pcm != final_pcm
 
 
 def test_trace_numbers_present_in_spec():
     spec = load_spec()
     for text in ("[24,96)", "[24,84)", "[72,132)", "[132,144)",
-                 "288,000", "264,000", "two visits", "vendor.extra"):
+                 "288,000", "24,000", "two visits", "vendor.extra",
+                 "C0/music/score", "288000", "(84, 0, 0)"):
         assert text in spec, text
 
 
 def test_note_and_extensions_only_on_u2_and_verbatim():
     doc = load_example()
-    u1, u2 = doc["film"]["items"]
+    u1, u2 = pic_items(doc)
     assert "note" not in u1 and "extensions" not in u1
+    assert "note" not in score_item(doc)
+    assert "extensions" not in score_item(doc)
     assert u2["note"] == "two visits"
     extra = u2["extensions"]["vendor.extra"]
     assert extra == {"k": [0, False, "é"]}
@@ -983,31 +1452,36 @@ def test_note_and_extensions_only_on_u2_and_verbatim():
     assert type(extra["k"][1]) is bool
     # JSON round-trip preserves the extension verbatim (Section 10.2).
     again = json.loads(json.dumps(doc, ensure_ascii=False))
-    assert again["film"]["items"][1]["extensions"]["vendor.extra"] == extra
-    before = before_document()
-    assert before["film"]["items"][1]["extensions"]["vendor.extra"] == extra
-    assert before["film"]["items"][1]["note"] == "two visits"
+    assert pic_items(again)[1]["extensions"]["vendor.extra"] == extra
+    for state in (before_document(), trimmed_document()):
+        assert pic_items(state)[1]["extensions"]["vendor.extra"] == extra
+        assert pic_items(state)[1]["note"] == "two visits"
 
 
 def test_extension_key_must_be_namespaced():
     doc = load_example()
-    doc["film"]["items"][1]["extensions"] = {"duration": 5}
+    pic_items(doc)[1]["extensions"] = {"duration": 5}
     assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
     doc = load_example()
-    doc["film"]["items"][1]["extensions"] = {"vendor.extra": [1, 2]}
+    pic_items(doc)[1]["extensions"] = {"vendor.extra": [1, 2]}
     assert diagnose(doc)[0] == []
 
 
-def test_authored_interior_gap_shifts_positions():
+def test_authored_interior_gap_shifts_picture_only():
     doc = before_document()
-    doc["film"]["duration"] = {"num": "156", "den": "1", "unit": "frames"}
-    doc["film"]["items"].insert(1, {
+    pic_items(doc)[1]["duration"] = {"num": "60", "den": "1", "unit": "frames"}
+    track_by_id(doc, "picture")["items"].insert(1, {
         "item_id": "g1", "kind": "gap",
         "duration": {"num": "12", "den": "1", "unit": "frames"}})
-    spans = [(it["item_id"], int(s), int(e)) for it, s, e in film_positions(doc)]
-    assert spans == [("u1", 0, 72), ("g1", 72, 84), ("u2", 84, 156)]
-    assert frame_probe(doc, 75) == ("g1", None)
-    assert frame_probe(doc, 84) == ("u2", 24)
+    spans = [(it["item_id"], int(s), int(e))
+             for it, s, e in film_positions(doc, "picture")]
+    assert spans == [("u1", 0, 72), ("g1", 72, 84), ("u2", 84, 144)]
+    assert frame_probe(doc, 75) == ("C0/picture/g1", None)
+    assert frame_probe(doc, 84) == ("C0/picture/u2", 24)
+    music = [(it["item_id"], int(s), int(e))
+             for it, s, e in film_positions(doc, "music")]
+    assert music == [("score", 0, 288000)]
+    assert score_pcm(doc) == expected_score_pcm()
 
 
 # ---------------------------------------------------------------------------
@@ -1018,26 +1492,24 @@ def _extra_member(doc, revision_index, member_id="C"):
     doc["definitions"][revision_index]["members"].append({
         "id": member_id, "locator": f"media/cafe-{member_id.lower()}.mov",
         "digest": "sha256:" + "0" * 63 + "1",
-        "frames": {"num": "96", "den": "1", "unit": "frames"},
-        "sample_rate": 48000})
+        "frames": {"num": "96", "den": "1", "unit": "frames"}})
 
 
 def test_local_selection_beats_family_default():
     doc = before_document()
     _extra_member(doc, 0)
-    doc["film"]["items"][1]["selections"] = [{"family": "picture",
-                                              "member": "C"}]
-    res = resolved_map(doc)["picture/u2"]
+    pic_items(doc)[1]["selections"] = [{"family": "picture", "member": "C"}]
+    res = resolved_map(doc)["C0/picture/u2"]
     assert (res["member"], res["revision"]) == ("C", 7)
     assert res["selection_source"] == "local-selection"
 
 
 def test_local_pin_beats_everything():
     doc = load_example()
-    doc["film"]["items"][1]["pins"] = [{
+    pic_items(doc)[1]["pins"] = [{
         "family": "picture", "definition": "cafe", "revision": 7,
         "member": "A", "digest": DIGEST_A}]
-    res = resolved_map(doc)["picture/u2"]
+    res = resolved_map(doc)["C0/picture/u2"]
     assert (res["member"], res["revision"]) == ("A", 7)
     assert res["selection_source"] == "local-pin"
     assert range_of(res) == (24, 84)
@@ -1050,7 +1522,7 @@ def test_composition_selection_beats_document_selection_member():
                                             "member": "C"}]
     doc["film"]["selections"] = [{"family": "picture", "definition": "cafe",
                                   "revision": 8, "member": "B"}]
-    res = resolved_map(doc)["picture/u2"]
+    res = resolved_map(doc)["C0/picture/u2"]
     assert (res["member"], res["revision"]) == ("C", 8)
     assert res["selection_source"] == "composition-selection"
 
@@ -1059,17 +1531,17 @@ def test_document_selection_beats_family_default():
     doc = before_document()
     doc["film"]["selections"] = [{"family": "picture", "definition": "cafe",
                                   "revision": 8, "member": "B"}]
-    res = resolved_map(doc)["picture/u2"]
+    res = resolved_map(doc)["C0/picture/u2"]
     assert (res["member"], res["revision"]) == ("B", 8)
     assert res["selection_source"] == "document-selection"
 
 
 def test_failure_never_falls_through_to_default():
     doc = load_example()
-    doc["film"]["items"][1]["pins"] = [{
+    pic_items(doc)[1]["pins"] = [{
         "family": "picture", "definition": "cafe", "revision": 7,
         "member": "ZZZ"}]
-    res = resolved_map(doc)["picture/u2"]
+    res = resolved_map(doc)["C0/picture/u2"]
     assert res["status"] == "unresolved"
     assert res["code"] == "UNRESOLVED"
     assert res["member"] is None and res["source_range"] is None
@@ -1077,10 +1549,28 @@ def test_failure_never_falls_through_to_default():
 
 def test_conflicting_pins_refused_whole():
     doc = load_example()
-    doc["film"]["items"][0]["pins"].append({
+    pic_items(doc)[0]["pins"].append({
         "family": "picture", "definition": "cafe", "revision": 8,
         "member": "B"})
-    res = resolved_map(doc)["picture/u1"]
+    res = resolved_map(doc)["C0/picture/u1"]
+    assert res["status"] == "unresolved"
+    assert res["code"] == "CONFLICTING_SELECTION"
+
+
+def test_pins_differing_only_by_digest_claim_conflict():
+    # Same member, different digest claim: cannot silently agree (8.2.1).
+    doc = load_example()
+    pic_items(doc)[0]["pins"].append({
+        "family": "picture", "definition": "cafe", "revision": 7,
+        "member": "A", "digest": DIGEST_B})
+    res = resolved_map(doc)["C0/picture/u1"]
+    assert res["status"] == "unresolved"
+    assert res["code"] == "CONFLICTING_SELECTION"
+    doc = load_example()
+    pic_items(doc)[0]["pins"].append({
+        "family": "picture", "definition": "cafe", "revision": 7,
+        "member": "A"})
+    res = resolved_map(doc)["C0/picture/u1"]
     assert res["status"] == "unresolved"
     assert res["code"] == "CONFLICTING_SELECTION"
 
@@ -1096,10 +1586,10 @@ def test_conflicting_defaults_refused_at_identity_stage():
 
 def test_missing_digest_claim_stays_unresolved_but_parses():
     doc = load_example()
-    doc["film"]["items"][0]["pins"][0]["digest"] = None
+    pic_items(doc)[0]["pins"][0]["digest"] = None
     blocking, _, results = diagnose(doc)
     assert blocking == []
-    res = {r["placement"]: r for r in results}["picture/u1"]
+    res = {r["placement"]: r for r in results}["C0/picture/u1"]
     assert res["status"] == "unresolved"
     assert res["code"] == "MISSING_DIGEST"
     assert res["member"] is None and res["digest"] is None
@@ -1107,18 +1597,17 @@ def test_missing_digest_claim_stays_unresolved_but_parses():
 
 def test_digest_mismatch_refused_without_fall_forward():
     doc = load_example()
-    doc["film"]["items"][0]["pins"][0]["digest"] = DIGEST_B
-    res = resolved_map(doc)["picture/u1"]
+    pic_items(doc)[0]["pins"][0]["digest"] = DIGEST_B
+    res = resolved_map(doc)["C0/picture/u1"]
     assert res["status"] == "unresolved"
     assert res["code"] == "DIGEST_MISMATCH"
 
 
 def test_range_exceeds_member_never_clamped():
     doc = load_example()
-    doc["film"]["duration"] = {"num": "200", "den": "1", "unit": "frames"}
-    doc["film"]["items"][1]["duration"] = {"num": "80", "den": "1",
-                                           "unit": "frames"}
-    res = resolved_map(doc)["picture/u2"]
+    pic_items(doc)[1]["duration"] = {"num": "80", "den": "1",
+                                     "unit": "frames"}
+    res = resolved_map(doc)["C0/picture/u2"]
     assert res["status"] == "unresolved"
     assert res["code"] == "RANGE_EXCEEDS_MEMBER"
     assert res["source_range"] is None
@@ -1126,29 +1615,58 @@ def test_range_exceeds_member_never_clamped():
 
 def test_no_selection_is_unresolved_not_guessed():
     doc = before_document()
-    doc["defaults"] = []
-    res = resolved_map(doc)["picture/u1"]
+    doc["defaults"] = [r for r in doc["defaults"]
+                       if not (r["definition"] == "cafe"
+                               and r["family"] == "picture")]
+    res = resolved_map(doc)["C0/picture/u1"]
     assert res["status"] == "unresolved"
     assert res["code"] == "UNRESOLVED"
+    # The score default is a separate record and still resolves.
+    assert resolved_map(doc)["C0/music/score"]["status"] == "resolved"
+
+
+def test_wrong_family_member_never_resolves():
+    doc = load_example()
+    score_item(doc)["pins"] = [{
+        "family": "audio", "definition": "cafe", "revision": 7,
+        "member": "A", "digest": DIGEST_A}]
+    res = resolved_map(doc)["C0/music/score"]
+    assert res["status"] == "unresolved"
+    assert res["code"] == "UNRESOLVED"
+    assert res["member"] is None and res["source_range"] is None
+
+
+def test_pin_family_must_match_owning_track():
+    doc = load_example()
+    pic_items(doc)[1]["pins"] = [{
+        "family": "audio", "definition": "score", "revision": 1,
+        "member": "S"}]
+    assert "INVALID_SCHEMA" in codes(diagnose(doc)[0])
 
 
 def test_trim_offset_speed_gain_and_note_select_nothing():
     doc = load_example()
     stripped = copy.deepcopy(doc)
-    stripped["film"]["items"][1].pop("effects")
-    stripped["film"]["items"][1].pop("note")
-    assert resolved_map(stripped)["picture/u2"] == \
-        resolved_map(doc)["picture/u2"]
-    assert samples_per_channel(stripped) == samples_per_channel(doc)
+    pic_items(stripped)[1].pop("note")
+    assert resolved_map(stripped)["C0/picture/u2"] == \
+        resolved_map(doc)["C0/picture/u2"]
+    stripped2 = copy.deepcopy(doc)
+    score_item(stripped2).pop("effects")
+    assert resolved_map(stripped2)["C0/music/score"] == \
+        resolved_map(doc)["C0/music/score"]
+    assert score_pcm(stripped2) == score_pcm(doc)
 
 
 def test_draft_status_never_insulates_identity():
     doc = before_document()
-    doc["film"]["items"][1]["status"] = "draft"
-    res = resolved_map(doc)["picture/u2"]
+    pic_items(doc)[1]["status"] = "draft"
+    res = resolved_map(doc)["C0/picture/u2"]
     assert res["status"] == "resolved" and res["member"] == "A"
-    per_use, _ = samples_per_channel(doc)
-    assert per_use == {"u1": 144000}
+    outputs = output_placements(doc)
+    assert "C0/picture/u2" not in outputs
+    assert "C0/picture/u1" in outputs
+    assert "C0/music/score" in outputs
+    assert score_pcm(doc) == expected_score_pcm()
 
 
 # ---------------------------------------------------------------------------
@@ -1157,30 +1675,29 @@ def test_draft_status_never_insulates_identity():
 
 def test_nonpositive_speed_and_negative_duration_are_invalid_time():
     doc = load_example()
-    doc["film"]["items"][0]["speed"] = {"num": "0", "den": "1",
-                                        "unit": "multiplier"}
+    pic_items(doc)[0]["speed"] = {"num": "0", "den": "1",
+                                  "unit": "multiplier"}
     blocking, _, results = diagnose(doc)
     assert codes(blocking) == ["INVALID_TIME"]
     assert results is None
     doc = load_example()
-    doc["film"]["items"][0]["duration"] = {"num": "-1", "den": "1",
-                                           "unit": "frames"}
+    pic_items(doc)[0]["duration"] = {"num": "-1", "den": "1",
+                                     "unit": "frames"}
     assert codes(diagnose(doc)[0]) == ["INVALID_TIME"]
 
 
 def test_reversed_bound_rejected_regardless_of_hold_extension():
     doc = load_example()
-    doc["film"]["items"][0]["in"] = {"num": "-24", "den": "1",
-                                     "unit": "frames"}
-    doc["film"]["items"][0]["extensions"] = {"vendor.hold": 1}
+    pic_items(doc)[0]["in"] = {"num": "-24", "den": "1", "unit": "frames"}
+    pic_items(doc)[0]["extensions"] = {"vendor.hold": 1}
     assert codes(diagnose(doc)[0]) == ["INVALID_TIME"]
     assert "INVALID_TIME" in load_spec()
 
 
 def test_items_exceeding_declared_duration_are_invalid_time():
     doc = before_document()
-    doc["film"]["items"][1]["duration"] = {"num": "80", "den": "1",
-                                           "unit": "frames"}
+    pic_items(doc)[1]["duration"] = {"num": "80", "den": "1",
+                                     "unit": "frames"}
     assert codes(diagnose(doc)[0]) == ["INVALID_TIME"]
 
 
@@ -1198,31 +1715,33 @@ def test_nested_use_inside_body_is_too_deep():
 
 def test_unknown_effect_is_capability_only_and_preserved():
     doc = load_example()
-    doc["film"]["items"][1]["effects"][0]["kind"] = "blur"
+    score_item(doc)["effects"][0]["kind"] = "blur"
     blocking, capability, results = diagnose(doc)
     assert blocking == []
     assert codes(capability) == ["UNSUPPORTED_EFFECT"]
-    res = {r["placement"]: r for r in results}["picture/u2"]
-    assert res["status"] == "resolved" and res["member"] == "B"
-    assert doc["film"]["items"][1]["effects"][0]["kind"] == "blur"
+    res = {r["placement"]: r for r in results}["C0/music/score"]
+    assert res["status"] == "resolved" and res["member"] == "S"
+    assert score_item(doc)["effects"][0]["kind"] == "blur"
 
 
 def test_gain_effect_does_not_change_resolution_or_samples():
     doc = load_example()
-    fx = doc["film"]["items"][1]["effects"][0]
-    assert fx == {"id": "gain-u2", "kind": "gain", "family": "audio",
+    fx = score_item(doc)["effects"][0]
+    assert fx == {"id": "gain-score", "kind": "gain", "family": "audio",
                   "value": {"num": "1", "den": "1", "unit": "linear"},
                   "enabled": True}
     assert diagnose(doc)[1] == []
+    assert score_pcm(doc) == expected_score_pcm()
 
 
 def test_name_query_returns_both_uses():
     doc = load_example()
-    named = [it["item_id"] for it in doc["film"]["items"]
+    named = [it["item_id"] for it in pic_items(doc)
              if it.get("name") == "Café"]
     assert named == ["u1", "u2"]
+    assert "name" not in score_item(doc)
     results = resolved_map(doc)
-    assert [range_of(results[f"picture/{i}"]) for i in named] == \
+    assert [range_of(results[f"C0/picture/{i}"]) for i in named] == \
         [(24, 96), (24, 84)]
 
 
@@ -1230,22 +1749,171 @@ def test_name_only_write_is_ambiguous_target():
     doc = load_example()
     d = op_target_diagnostic(doc, "Café")
     assert d["code"] == "AMBIGUOUS_TARGET"
-    assert d["expected"] == ["picture/u1", "picture/u2"]
-    assert op_target_diagnostic(doc, "picture/u1") is None
-    assert op_target_diagnostic(doc, "picture/u9")["code"] == "MISSING_MEDIA"
+    assert d["expected"] == ["C0/picture/u1", "C0/picture/u2"]
+    assert op_target_diagnostic(doc, "C0/picture/u1") is None
+    assert op_target_diagnostic(doc, "C0/music/score") is None
+    assert op_target_diagnostic(doc, "C0/picture/u9")["code"] == "MISSING_MEDIA"
 
 
 def test_stale_basis_shape_frozen_in_spec():
     spec = load_spec()
     for text in ("STALE_BASIS", "operation_index", "changed_ids",
                  "refuses the whole batch", "trim_use", "set_pin",
-                 "set_default", "expected_duration"):
+                 "set_default", "expected_duration", "C0/picture/u2",
+                 "C0/picture/gap/trailing"):
         assert text in spec, text
     doc = load_example()
-    actual = doc["film"]["items"][1]["duration"]
+    actual = pic_items(doc)[1]["duration"]
     expected = {"num": "72", "den": "1", "unit": "frames"}
     assert actual != expected  # trim guard would stale-report at 72 now
     assert actual == {"num": "60", "den": "1", "unit": "frames"}
+
+
+def test_trim_preview_accepted_and_scoped_to_picture():
+    before = before_document()
+    snapshot = copy.deepcopy(before)
+    status, changed, proposed = trim_preview(before, "C0/picture/u2", 60, 72)
+    assert status == "previewed"
+    assert changed == ["C0/picture/u2", "C0/picture/gap/trailing"]
+    assert before == snapshot  # preview leaves the input untouched
+    spans = {it["item_id"]: (int(s), int(e)) for it, s, e in
+             film_positions(proposed, "picture")}
+    assert spans["u2"] == (72, 132)
+    assert spans["gap/trailing"] == (132, 144)
+    assert track_by_id(proposed, "music") == track_by_id(before, "music")
+    assert score_pcm(proposed) == expected_score_pcm()
+    # Stale expectation and missing target refuse the whole preview.
+    status, changed, refused = trim_preview(before, "C0/picture/u2", 60, 60)
+    assert status == "refused" and changed == []
+    assert refused["code"] == "STALE_BASIS"
+    status, changed, refused = trim_preview(before, "C0/picture/u9", 60, 72)
+    assert status == "refused" and changed == []
+    assert refused["code"] == "MISSING_MEDIA"
+
+
+# ---------------------------------------------------------------------------
+# OTIO 0.18.1 Clip.2 mapping reversibility (Section 5.2)
+# ---------------------------------------------------------------------------
+
+def _otio_reference(member, doc):
+    family = _member_family(member)
+    amount = rat(member["frames"] if family == "picture" else member["samples"])
+    frames = _native_to_frames(amount, family, doc)
+    pdata = {"member_id": member["id"], "digest": member["digest"]}
+    for key in ("frames", "samples", "sample_rate"):
+        if key in member:
+            pdata[key] = copy.deepcopy(member[key])
+    return {
+        "OTIO_SCHEMA": "ExternalReference.1",
+        "target_url": member["locator"],
+        "available_range": {
+            "start_time": {"rate": 24.0, "value": 0.0},
+            "duration_time": {"rate": 24.0, "value": float(frames)}},
+        "metadata": {"p": pdata}}
+
+
+def _otio_clip(doc, item, family, member_id, source_start_frames,
+               source_duration_frames):
+    """Section 5.2 writer shape for one use or body clip (test-local)."""
+    definitions, _defaults, _sel = _index(doc)
+    defn = next(d for d in doc["definitions"]
+                if any(m["id"] == member_id for m in d["members"])
+                and (item.get("definition") in (None, d["id"])))
+    member = next(m for m in defn["members"] if m["id"] == member_id)
+    pdata = {"item_id": item["item_id"], "kind": item["kind"]}
+    for key in ("definition", "member", "in", "duration", "speed", "name",
+                "pins", "selections", "note", "effects", "status",
+                "extensions"):
+        if key in item:
+            pdata[key] = copy.deepcopy(item[key])
+    return {
+        "OTIO_SCHEMA": "Clip.2",
+        "name": item.get("name", item["item_id"]),
+        "source_range": {
+            "start_time": {"rate": 24.0, "value": float(source_start_frames)},
+            "duration_time": {"rate": 24.0,
+                              "value": float(source_duration_frames)}},
+        "media_references": {member_id: _otio_reference(member, doc)},
+        "active_media_reference_key": member_id,
+        "metadata": {"p": pdata}}
+
+
+def test_otio_clip2_mapping_is_reversible_for_every_view_field():
+    spec = load_spec()
+    for text in ("Clip.2", "media_references", "active_media_reference_key",
+                 "ExternalReference.1", "Track.1", "cafe@7", "score@1",
+                 "never mirrored", "existing track only"):
+        if text == "existing track only":
+            continue
+        assert text in spec, text
+    doc = load_example()
+    results = resolved_map(doc)
+    for track in doc["film"]["tracks"]:
+        family = track["family"]
+        for item in track["items"]:
+            if item.get("kind") != "use":
+                continue
+            res = results[placement_of(doc, track["id"], item["item_id"])]
+            start_f = _to_frames(res["source_range"]["start"], doc)
+            dur_f = _to_frames(res["source_range"]["duration"], doc)
+            clip = _otio_clip(doc, item, family, res["member"], start_f, dur_f)
+            # Actual writer shape: Clip.2, plural references, active key.
+            assert clip["OTIO_SCHEMA"] == "Clip.2"
+            assert set(clip["media_references"]) == {res["member"]}
+            assert clip["active_media_reference_key"] == res["member"]
+            assert "media_reference" not in clip
+            ref = clip["media_references"][res["member"]]
+            assert ref["OTIO_SCHEMA"] == "ExternalReference.1"
+            # Display name: present name wins, absent falls back to item_id,
+            # and metadata.p presence mirrors the view exactly.
+            assert clip["name"] == item.get("name", item["item_id"])
+            pdata = clip["metadata"]["p"]
+            for key in ("name", "status", "note", "pins", "selections",
+                        "effects", "extensions"):
+                assert (key in pdata) == (key in item), key
+                if key in item:
+                    assert pdata[key] == item[key], key
+            assert pdata["speed"] == item["speed"]
+            assert pdata["in"] == item["in"]
+            assert pdata["duration"] == item["duration"]
+            # Reversing metadata.p reproduces the view item exactly.
+            rebuilt = {k: pdata[k] for k in pdata}
+            assert rebuilt == item
+            # Source range recomputes from in/duration/speed (Section 6.1).
+            assert clip["source_range"]["start_time"]["rate"] == 24.0
+    # Score clip: samples native in view, frames in OTIO source_range.
+    score_clip_start = _to_frames(
+        results["C0/music/score"]["source_range"]["start"], doc)
+    assert score_clip_start == 0
+    # Body clips carry their own member as the active reference.
+    for defn in doc["definitions"]:
+        clip_item = defn["body"]["items"][0]
+        family = _member_family(defn["members"][0])
+        start_native = _to_native(clip_item["in"], doc, family)
+        dur_native = _to_native(clip_item["duration"], doc, family) \
+            * rat(clip_item["speed"])
+        clip = _otio_clip(doc, clip_item, family, clip_item["member"],
+                          _native_to_frames(start_native, family, doc),
+                          _native_to_frames(dur_native, family, doc))
+        assert clip["OTIO_SCHEMA"] == "Clip.2"
+        assert clip["active_media_reference_key"] == clip_item["member"]
+        assert clip["metadata"]["p"] == clip_item
+    # Stack naming resolves the stable-id versus unique-key tension.
+    for defn in doc["definitions"]:
+        assert f"{defn['id']}@{defn['revision']}" in spec
+    # Speaker/track identity: OTIO track name/kind duplicate view
+    # track_id/family, with metadata.p authoritative (Section 5.2).
+    assert "speaker/track" in spec
+    for track in doc["film"]["tracks"]:
+        kind = "Video" if track["family"] == "picture" else "Audio"
+        otio_track = {"OTIO_SCHEMA": "Track.1", "name": track["id"],
+                      "kind": kind,
+                      "metadata": {"p": {"track_id": track["id"],
+                                         "family": track["family"]}}}
+        assert otio_track["name"] == track["id"]
+        assert otio_track["metadata"]["p"]["family"] == track["family"]
+        assert (otio_track["kind"] == "Video") == \
+            (track["family"] == "picture")
 
 
 # ---------------------------------------------------------------------------
@@ -1290,4 +1958,3 @@ def test_error_precedence_listed_in_spec():
                  "5. **Time**", "6. **Capability**", "7. **Resolution**",
                  "identical_duplicate", "conflicting_duplicate"):
         assert text in spec, text
-

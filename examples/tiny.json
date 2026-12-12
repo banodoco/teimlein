@@ -17,8 +17,7 @@
           "id": "A",
           "locator": "media/cafe-a.mov",
           "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
-          "frames": {"num": "96", "den": "1", "unit": "frames"},
-          "sample_rate": 48000
+          "frames": {"num": "96", "den": "1", "unit": "frames"}
         }
       ],
       "body": {
@@ -42,8 +41,7 @@
           "id": "B",
           "locator": "media/cafe-b.mov",
           "digest": "sha256:6e3f79c2d7d25e288528ab6e60c4b823ff33f8be77169e774db00cd17c7be329",
-          "frames": {"num": "96", "den": "1", "unit": "frames"},
-          "sample_rate": 48000
+          "frames": {"num": "96", "den": "1", "unit": "frames"}
         }
       ],
       "body": {
@@ -58,62 +56,100 @@
           }
         ]
       }
+    },
+    {
+      "id": "score",
+      "revision": 1,
+      "members": [
+        {
+          "id": "S",
+          "locator": "media/score-s.wav",
+          "digest": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+          "samples": {"num": "288000", "den": "1", "unit": "samples"},
+          "sample_rate": 48000
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "S",
+            "in": {"num": "0", "den": "1", "unit": "samples"},
+            "duration": {"num": "288000", "den": "1", "unit": "samples"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"}
+          }
+        ]
+      }
     }
   ],
   "defaults": [
     {"definition": "cafe", "family": "picture", "revision": 8, "member": "B"},
-    {"definition": "cafe", "family": "audio", "revision": 8, "member": "B"}
+    {"definition": "score", "family": "audio", "revision": 1, "member": "S"}
   ],
   "film": {
-    "id": "film",
+    "id": "C0",
     "duration": {"num": "144", "den": "1", "unit": "frames"},
-    "items": [
+    "tracks": [
       {
-        "item_id": "u1",
-        "kind": "use",
-        "name": "Café",
-        "definition": "cafe",
-        "in": {"num": "24", "den": "1", "unit": "frames"},
-        "duration": {"num": "72", "den": "1", "unit": "frames"},
-        "speed": {"num": "1", "den": "1", "unit": "multiplier"},
-        "pins": [
+        "id": "picture",
+        "family": "picture",
+        "items": [
           {
-            "family": "picture",
+            "item_id": "u1",
+            "kind": "use",
+            "name": "Café",
             "definition": "cafe",
-            "revision": 7,
-            "member": "A",
-            "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f"
+            "in": {"num": "24", "den": "1", "unit": "frames"},
+            "duration": {"num": "72", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"},
+            "pins": [
+              {
+                "family": "picture",
+                "definition": "cafe",
+                "revision": 7,
+                "member": "A",
+                "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f"
+              }
+            ]
           },
           {
-            "family": "audio",
+            "item_id": "u2",
+            "kind": "use",
+            "name": "Café",
             "definition": "cafe",
-            "revision": 7,
-            "member": "A",
-            "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f"
+            "in": {"num": "24", "den": "1", "unit": "frames"},
+            "duration": {"num": "60", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"},
+            "note": "two visits",
+            "extensions": {
+              "vendor.extra": {"k": [0, false, "é"]}
+            }
           }
         ]
       },
       {
-        "item_id": "u2",
-        "kind": "use",
-        "name": "Café",
-        "definition": "cafe",
-        "in": {"num": "24", "den": "1", "unit": "frames"},
-        "duration": {"num": "60", "den": "1", "unit": "frames"},
-        "speed": {"num": "1", "den": "1", "unit": "multiplier"},
-        "note": "two visits",
-        "effects": [
+        "id": "music",
+        "family": "audio",
+        "items": [
           {
-            "id": "gain-u2",
-            "kind": "gain",
-            "family": "audio",
-            "value": {"num": "1", "den": "1", "unit": "linear"},
-            "enabled": true
+            "item_id": "score",
+            "kind": "use",
+            "definition": "score",
+            "in": {"num": "0", "den": "1", "unit": "samples"},
+            "duration": {"num": "288000", "den": "1", "unit": "samples"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"},
+            "effects": [
+              {
+                "id": "gain-score",
+                "kind": "gain",
+                "family": "audio",
+                "value": {"num": "1", "den": "1", "unit": "linear"},
+                "enabled": true
+              }
+            ]
           }
-        ],
-        "extensions": {
-          "vendor.extra": {"k": [0, false, "é"]}
-        }
+        ]
       }
     ]
   }
