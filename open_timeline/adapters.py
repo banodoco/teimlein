@@ -36,8 +36,15 @@ Execution: ``python3`` for ``.py`` implementations, ``node`` for
 directory a fresh staging directory, no network use by construction
 (adapters pass no network configuration and the example producers use
 none; this is not an operating-system sandbox, so admission remains a
-deliberate trust decision). Output frames are validated in memory
-before anything is written, then written as numbered
+deliberate trust decision). The producer starts in its own session
+(``start_new_session=True``); on timeout or on exceeding the output
+byte bound the whole process group is killed (``os.killpg``), so a
+grandchild the producer spawned does not survive. Stdout and stderr
+are streamed in bounded chunks and counted against
+``_MAX_OUTPUT_BYTES`` as they arrive: bytes beyond the bound are
+discarded, never buffered, and the run fails as oversized instead of
+waiting for the producer to finish. Output frames are validated in
+memory before anything is written, then written as numbered
 ``frame_NNNNNN.ppm`` (opaque) or ``frame_NNNNNN.pam`` (alpha) files
 plus ``audio.wav`` when audio was requested, into an output directory
 that must be absent or empty (the renderer's rule).
@@ -53,18 +60,54 @@ Wrong output geometry (dimensions, frame count, or channel count) is
 ``INVALID_SCHEMA``; sequence-only output asked for direct or
 out-of-order access is ``UNSUPPORTED_SEEK`` via the shared
 ``producers.claim_diagnostics`` check.
+
+Decisions
+---------
+- Admission entries (OCD-10d freeze conditions, Section 9.2): an
+  admitted path must be absolute, or be resolved against an explicit
+  per-entry ``root``. A bare relative path with no root is refused
+  before anything launches; it is never silently resolved against
+  the process working directory. With a root, the resolved
+  (symlink-followed) implementation path must lie inside the
+  resolved root, so a symlink escaping the root is refused while a
+  symlink staying inside it is admitted. An optional pinned
+  ``sha256`` (bare 64-hex or ``sha256:``-prefixed, normalised to
+  bare lowercase hex) is verified against the file bytes before
+  execution. Shape errors in the admission object itself keep the
+  existing ``INVALID_RANGE`` construction failures; a refused
+  resolution, escape, or digest mismatch at execution time is
+  ``EXECUTION_DENIED`` at path ``admission`` (Section 9.2: denial
+  launches nothing and writes nothing), distinct from the absent-
+  admission refusal, which keeps the exact
+  ``producers.invoke_producer`` diagnostic.
+- Legacy entries stay valid: a plain string/Path value means an
+  absolute path with no root and no pin. ``Admission.allow`` gains
+  keyword-only ``root`` and ``sha256``; a mapping entry may instead
+  be ``{"path": ..., "root": ..., "sha256": ...}`` (``digest``
+  accepted as an alias for ``sha256``).
+- Timeout and overflow kill the whole process group, not only the
+  producer process. A producer that exits while a group grandchild
+  still holds its stdout pipe therefore reports the timeout, because
+  the response stream never ended within the bound. The digest is
+  verified on the admitted path immediately before launch; this is
+  a pin check, not a sandbox, and a deliberate-swap race by a writer
+  already trusted with the admitted tree remains admitted trust.
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import tempfile
+import threading
+import time
 import wave
 from fractions import Fraction
 from pathlib import Path
@@ -144,6 +187,54 @@ def _denied(producer_id):
         "admit explicitly or do not invoke"))
 
 
+def _normalise_sha256(value, producer_id):
+    """Normalised bare lowercase hex pin, or an admission shape failure."""
+    if value is None:
+        return None
+    text = value if isinstance(value, str) else None
+    if text is not None and text.startswith("sha256:"):
+        text = text[len("sha256:"):]
+    if text is None or len(text) != 64 \
+            or any(c not in "0123456789abcdefABCDEF" for c in text):
+        _fail("INVALID_RANGE", "admission",
+              "a sha256 pin of 64 hexadecimal digits", value,
+              "correct the operation fields")
+    return text.lower()
+
+
+def _admission_entry(value, producer_id):
+    """(path, root, pinned sha256) for one mapping value."""
+    if isinstance(value, dict):
+        unknown = set(value) - {"path", "root", "sha256", "digest"}
+        if unknown or "path" not in value:
+            _fail("INVALID_RANGE", "admission",
+                  "an entry {path, root?, sha256?}", value,
+                  "correct the operation fields")
+        path = value["path"]
+        root = value.get("root")
+        pins = [v for k, v in value.items() if k in ("sha256", "digest")]
+        pinned = None
+        for pin in pins:
+            normalised = _normalise_sha256(pin, producer_id)
+            if pinned is not None and normalised != pinned:
+                _fail("INVALID_RANGE", "admission",
+                      "one sha256 pin per producer ID", value,
+                      "correct the operation fields")
+            pinned = normalised
+    else:
+        path, root, pinned = value, None, None
+    if not isinstance(path, (str, Path)) or not str(path):
+        _fail("INVALID_RANGE", "admission",
+              "a non-empty implementation path", path,
+              "correct the operation fields")
+    if root is not None and (not isinstance(root, (str, Path))
+                              or not str(root)):
+        _fail("INVALID_RANGE", "admission",
+              "a non-empty admitted root", root,
+              "correct the operation fields")
+    return Path(path), (Path(root) if root is not None else None), pinned
+
+
 class Admission:
     """An allow-list of producer IDs to implementation paths.
 
@@ -152,6 +243,12 @@ class Admission:
     ``Admission.allow("example.plain", "path/plain.py")``. A producer
     whose ID is absent, or whose admitted path is not the path this
     object maps it to, is refused before anything launches.
+
+    Each entry is a plain path (absolute, no root, no pin) or an
+    object ``{"path": ..., "root": ..., "sha256": ...}``; ``root``
+    resolves a relative path and bounds the symlink-followed target,
+    and ``sha256`` (or its alias ``digest``) pins the file bytes.
+    ``allow`` takes the same ``root``/``sha256`` as keywords.
     """
 
     def __init__(self, entries=None):
@@ -165,32 +262,43 @@ class Admission:
             _fail("INVALID_RANGE", "admission",
                   "a mapping of producer IDs to paths", entries,
                   "correct the operation fields")
-        mapping = {}
+        mapping, roots, pins = {}, {}, {}
         for pair in pairs:
             if not isinstance(pair, (list, tuple)) or len(pair) != 2:
                 _fail("INVALID_RANGE", "admission",
                       "producer ID and path pairs", pair,
                       "correct the operation fields")
-            producer_id, path = pair
+            producer_id, value = pair
             if not isinstance(producer_id, str) or not producer_id:
                 _fail("INVALID_RANGE", "admission/producer",
                       "a non-empty producer ID", producer_id,
-                      "correct the operation fields")
-            if not isinstance(path, (str, Path)) or not str(path):
-                _fail("INVALID_RANGE", "admission",
-                      "a non-empty implementation path", path,
                       "correct the operation fields")
             if producer_id in mapping:
                 _fail("INVALID_RANGE", "admission",
                       "one path per producer ID", producer_id,
                       "correct the operation fields")
-            mapping[producer_id] = Path(path)
+            path, root, pinned = _admission_entry(value, producer_id)
+            mapping[producer_id] = path
+            roots[producer_id] = root
+            pins[producer_id] = pinned
         self._entries = mapping
+        self._roots = roots
+        self._sha256 = pins
 
     @classmethod
-    def allow(cls, producer_id, path):
-        """An admission admitting exactly one producer implementation."""
-        return cls({producer_id: path})
+    def allow(cls, producer_id, path, *, root=None, sha256=None):
+        """An admission admitting exactly one producer implementation.
+
+        ``root`` admits a relative ``path`` under that root (and
+        refuses a symlink-followed target outside it); ``sha256``
+        pins the implementation bytes before execution.
+        """
+        entry = {"path": path}
+        if root is not None:
+            entry["root"] = root
+        if sha256 is not None:
+            entry["sha256"] = sha256
+        return cls({producer_id: entry})
 
     @property
     def entries(self):
@@ -199,11 +307,64 @@ class Admission:
     def path_for(self, producer_id):
         return self._entries.get(producer_id)
 
+    def root_for(self, producer_id):
+        return self._roots.get(producer_id)
+
+    def sha256_for(self, producer_id):
+        return self._sha256.get(producer_id)
+
+    def entry_for(self, producer_id):
+        if producer_id not in self._entries:
+            return None
+        return {"path": self._entries[producer_id],
+                "root": self._roots.get(producer_id),
+                "sha256": self._sha256.get(producer_id)}
+
     def __contains__(self, producer_id):
         return producer_id in self._entries
 
     def __repr__(self):
         return f"Admission({self._entries!r})"
+
+
+def _resolve_admitted(raw_path, root):
+    """Absolute-or-root admission resolution; refusals launch nothing."""
+    raw = Path(raw_path).expanduser()
+    if root is not None:
+        root_path = Path(root).expanduser()
+        if not root_path.is_absolute():
+            root_path = Path.cwd() / root_path
+        candidate = raw if raw.is_absolute() else root_path / raw
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(root_path.resolve()):
+            _fail("EXECUTION_DENIED", "admission",
+                  "an implementation path inside the admitted root",
+                  resolved.name, "admit explicitly or do not invoke")
+        return resolved
+    if not raw.is_absolute():
+        _fail("EXECUTION_DENIED", "admission",
+              "an absolute implementation path or an explicit "
+              "admitted root",
+              str(raw), "admit explicitly or do not invoke")
+    return raw.resolve()
+
+
+def _verify_pin(resolved, pinned):
+    if pinned is None:
+        return
+    digest = hashlib.sha256()
+    try:
+        with open(resolved, "rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        _fail("MISSING_MEDIA", "admission",
+              "an existing producer implementation file", resolved.name,
+              "retarget to an existing placement")
+    actual = digest.hexdigest()
+    if actual != pinned:
+        _fail("EXECUTION_DENIED", "admission", f"sha256:{pinned}",
+              f"sha256:{actual}", "admit explicitly or do not invoke")
 
 
 def _find_use(document, placement):
@@ -607,6 +768,102 @@ def _pack_samples(flat):
     return struct.pack(f"<{len(flat)}h", *flat) if flat else b""
 
 
+def _kill_group(proc):
+    """Kill the producer's whole process group (its session leader)."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _run_bounded(command, request_bytes, env, staging, timeout):
+    """Run one producer, streaming both pipes against the byte bound.
+
+    Returns ``(returncode, stdout_bytes, overflow, timed_out)`` where
+    ``overflow`` names the stream ("stdout" or "stderr") that first
+    exceeded ``_MAX_OUTPUT_BYTES``. Bytes past the bound are counted
+    and discarded, never buffered. On timeout or overflow the whole
+    process group is killed, so grandchildren do not survive.
+    """
+    proc = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, env=env, cwd=staging,
+        start_new_session=True)
+    counts = {"stdout": 0, "stderr": 0}
+    chunks = {"stdout": [], "stderr": []}
+    overflow = []
+    lock = threading.Lock()
+
+    def pump(stream, name):
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                with lock:
+                    counts[name] += len(chunk)
+                    if counts[name] > _MAX_OUTPUT_BYTES:
+                        if not overflow:
+                            overflow.append(name)
+                    else:
+                        chunks[name].append(chunk)
+        except (OSError, ValueError):
+            pass
+        finally:
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+    def feed():
+        try:
+            proc.stdin.write(request_bytes)
+            proc.stdin.close()
+        except (OSError, ValueError):
+            pass
+
+    readers = [
+        threading.Thread(target=pump, args=(proc.stdout, "stdout"),
+                         daemon=True),
+        threading.Thread(target=pump, args=(proc.stderr, "stderr"),
+                         daemon=True),
+    ]
+    writer = threading.Thread(target=feed, daemon=True)
+    for thread in readers:
+        thread.start()
+    writer.start()
+    deadline = time.monotonic() + float(timeout)
+    timed_out = False
+    while True:
+        if overflow:
+            _kill_group(proc)
+            break
+        if proc.poll() is not None \
+                and not any(t.is_alive() for t in readers):
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            _kill_group(proc)
+            break
+        time.sleep(0.01)
+    try:
+        returncode = proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        _kill_group(proc)
+        try:
+            returncode = proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            returncode = proc.poll()
+    for thread in readers:
+        thread.join(timeout=2)
+    writer.join(timeout=2)
+    return returncode, b"".join(chunks["stdout"]), \
+        (overflow[0] if overflow else None), timed_out
+
+
 def execute_producer(document, placement, admission=None, output_dir=None,
                      *, controls=None, slot_inputs=None, local_times=None,
                      geometry=None, alpha=None, audio=None,
@@ -655,13 +912,13 @@ def execute_producer(document, placement, admission=None, output_dir=None,
             or admission.path_for(producer_id) is None:
         raise _denied(producer_id)
     admitted_path = admission.path_for(producer_id)
-    resolved = admitted_path.expanduser()
-    if not resolved.is_absolute():
-        resolved = Path.cwd() / resolved
+    resolved = _resolve_admitted(admitted_path,
+                                  admission.root_for(producer_id))
     if not resolved.is_file():
         _fail("MISSING_MEDIA", "admission",
               "an existing producer implementation file", resolved.name,
               "retarget to an existing placement")
+    _verify_pin(resolved, admission.sha256_for(producer_id))
     suffix = resolved.suffix.lower()
     if suffix == ".py":
         interpreter = "python3"
@@ -782,26 +1039,26 @@ def execute_producer(document, placement, admission=None, output_dir=None,
     command = [executable, str(resolved)]
     try:
         with tempfile.TemporaryDirectory(prefix="producer-adapter-") as staging:
-            proc = subprocess.run(
-                command, input=request_text, text=True, capture_output=True,
-                env=env, cwd=staging, timeout=float(timeout), check=False)
-    except subprocess.TimeoutExpired:
-        _fail("INVALID_RANGE", "request/timeout",
-              "a producer finishing within the timeout", timeout,
-              "correct the operation fields")
+            returncode, stdout_bytes, overflow, timed_out = _run_bounded(
+                command, request_text.encode("utf-8"), env, staging, timeout)
     except OSError:
         _fail("MISSING_MEDIA", "admission",
               f"a runnable {interpreter} executable", resolved.name,
               "retarget to an existing placement")
-    if proc.returncode != 0:
-        _fail("INVALID_MEDIA", "producer", "producer exit code 0",
-              {"exit_code": proc.returncode}, "fix the producer implementation")
-    if len(proc.stdout) > _MAX_OUTPUT_BYTES:
+    if timed_out:
+        _fail("INVALID_RANGE", "request/timeout",
+              "a producer finishing within the timeout", timeout,
+              "correct the operation fields")
+    if overflow is not None:
         _fail("INVALID_SCHEMA", "producer-output",
-              "a bounded producer response", "oversized response",
-              "fix the named field")
+              "a bounded producer response",
+              f"oversized {overflow} response", "fix the named field")
+    if returncode != 0:
+        _fail("INVALID_MEDIA", "producer", "producer exit code 0",
+              {"exit_code": returncode if returncode is not None else -1},
+              "fix the producer implementation")
     try:
-        payload = _strict_loads(proc.stdout)
+        payload = _strict_loads(stdout_bytes.decode("utf-8"))
     except ValueError as exc:
         _fail("INVALID_SCHEMA", "producer-output",
               "one strict JSON object", str(exc)[:120], "fix the named field")
