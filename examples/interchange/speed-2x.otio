@@ -1,0 +1,274 @@
+{
+  "OTIO_SCHEMA": "SerializableCollection.1",
+  "metadata": {
+    "p": {
+      "schema_version": 0,
+      "profile_id": "provisional.open-timeline/otio-profile@0",
+      "otio_version": "0.18.1",
+      "document_id": "doc/speed-2x",
+      "clock": {
+        "fps": {
+          "num": "24",
+          "den": "1",
+          "unit": "frames_per_second"
+        },
+        "sample_rate": 48000
+      },
+      "title": "Speed 2x"
+    }
+  },
+  "name": "Speed 2x",
+  "children": [
+    {
+      "OTIO_SCHEMA": "Timeline.1",
+      "name": "F",
+      "metadata": {
+        "p": {
+          "film_id": "F",
+          "duration": {
+            "num": "96",
+            "den": "1",
+            "unit": "frames"
+          },
+          "defaults": [
+            {
+              "definition": "shot",
+              "family": "picture",
+              "revision": 1,
+              "member": "M"
+            }
+          ]
+        }
+      },
+      "global_start_time": null,
+      "tracks": {
+        "OTIO_SCHEMA": "Stack.1",
+        "name": "tracks",
+        "source_range": null,
+        "effects": [],
+        "markers": [],
+        "enabled": true,
+        "color": null,
+        "metadata": {},
+        "children": [
+          {
+            "OTIO_SCHEMA": "Track.1",
+            "name": "main",
+            "source_range": null,
+            "effects": [],
+            "markers": [],
+            "enabled": true,
+            "color": null,
+            "metadata": {
+              "p": {
+                "track_id": "main",
+                "family": "picture"
+              }
+            },
+            "kind": "Video",
+            "children": [
+              {
+                "OTIO_SCHEMA": "Clip.2",
+                "name": "u1",
+                "source_range": {
+                  "OTIO_SCHEMA": "TimeRange.1",
+                  "start_time": {
+                    "OTIO_SCHEMA": "RationalTime.1",
+                    "rate": 24.0,
+                    "value": 0.0
+                  },
+                  "duration": {
+                    "OTIO_SCHEMA": "RationalTime.1",
+                    "rate": 24.0,
+                    "value": 192.0
+                  }
+                },
+                "effects": [],
+                "markers": [],
+                "enabled": true,
+                "color": null,
+                "metadata": {
+                  "p": {
+                    "item_id": "u1",
+                    "kind": "use",
+                    "definition": "shot",
+                    "in": {
+                      "num": "0",
+                      "den": "1",
+                      "unit": "frames"
+                    },
+                    "duration": {
+                      "num": "96",
+                      "den": "1",
+                      "unit": "frames"
+                    },
+                    "speed": {
+                      "num": "2",
+                      "den": "1",
+                      "unit": "multiplier"
+                    }
+                  }
+                },
+                "media_references": {
+                  "M": {
+                    "OTIO_SCHEMA": "ExternalReference.1",
+                    "name": "",
+                    "target_url": "media/shot-2x.mov",
+                    "available_image_bounds": null,
+                    "available_range": {
+                      "OTIO_SCHEMA": "TimeRange.1",
+                      "start_time": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "rate": 24.0,
+                        "value": 0.0
+                      },
+                      "duration": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "rate": 24.0,
+                        "value": 192.0
+                      }
+                    },
+                    "metadata": {
+                      "p": {
+                        "definition": "shot",
+                        "revision": 1,
+                        "member_id": "M",
+                        "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        "frames": {
+                          "num": "192",
+                          "den": "1",
+                          "unit": "frames"
+                        }
+                      }
+                    }
+                  }
+                },
+                "active_media_reference_key": "M"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "OTIO_SCHEMA": "Stack.1",
+      "name": "shot@1",
+      "source_range": null,
+      "effects": [],
+      "markers": [],
+      "enabled": true,
+      "color": null,
+      "metadata": {
+        "p": {
+          "definition": "shot",
+          "revision": 1,
+          "members": [
+            {
+              "id": "M",
+              "locator": "media/shot-2x.mov",
+              "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "frames": {
+                "num": "192",
+                "den": "1",
+                "unit": "frames"
+              }
+            }
+          ]
+        }
+      },
+      "children": [
+        {
+          "OTIO_SCHEMA": "Track.1",
+          "name": "",
+          "source_range": null,
+          "effects": [],
+          "markers": [],
+          "enabled": true,
+          "color": null,
+          "metadata": {},
+          "kind": "Video",
+          "children": [
+            {
+              "OTIO_SCHEMA": "Clip.2",
+              "name": "c1",
+              "source_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "rate": 24.0,
+                  "value": 0.0
+                },
+                "duration": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "rate": 24.0,
+                  "value": 192.0
+                }
+              },
+              "effects": [],
+              "markers": [],
+              "enabled": true,
+              "color": null,
+              "metadata": {
+                "p": {
+                  "item_id": "c1",
+                  "kind": "clip",
+                  "member": "M",
+                  "in": {
+                    "num": "0",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "duration": {
+                    "num": "192",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "speed": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "multiplier"
+                  }
+                }
+              },
+              "media_references": {
+                "M": {
+                  "OTIO_SCHEMA": "ExternalReference.1",
+                  "name": "",
+                  "target_url": "media/shot-2x.mov",
+                  "available_image_bounds": null,
+                  "available_range": {
+                    "OTIO_SCHEMA": "TimeRange.1",
+                    "start_time": {
+                      "OTIO_SCHEMA": "RationalTime.1",
+                      "rate": 24.0,
+                      "value": 0.0
+                    },
+                    "duration": {
+                      "OTIO_SCHEMA": "RationalTime.1",
+                      "rate": 24.0,
+                      "value": 192.0
+                    }
+                  },
+                  "metadata": {
+                    "p": {
+                      "definition": "shot",
+                      "revision": 1,
+                      "member_id": "M",
+                      "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                      "frames": {
+                        "num": "192",
+                        "den": "1",
+                        "unit": "frames"
+                      }
+                    }
+                  }
+                }
+              },
+              "active_media_reference_key": "M"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
