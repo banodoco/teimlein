@@ -781,3 +781,240 @@ print("ok")
 def test_no_float_or_bool_time_is_ever_accepted(bad):
     assert edit.trim(BASIS, U2, bad).status == "refused"
     assert edit.move(gapped(), U2, bad).status == "refused"
+
+
+# ---------------------------------------------------------------------------
+# Placements an edit moves (Section 6.3 sequential tracks)
+# ---------------------------------------------------------------------------
+
+def window(placement, before, after, unit="frames"):
+    """One reported window: two half-open native-unit ranges."""
+    def bounds(start, end):
+        return {"start": wire(start, unit), "end": wire(end, unit)}
+
+    return {"id": placement, "before": bounds(*before), "after": bounds(*after)}
+
+
+def three_uses():
+    """``u1, g1(12), u2, g2(6), u3`` on the picture track, film 300 frames.
+
+    Hand-derived windows: u1 [0,72), u2 [84,156), u3 [162,234) and the
+    derived trailing gap [234,300).
+    """
+    doc = gapped()
+    picture = doc["film"]["tracks"][0]["items"]
+    u3 = copy.deepcopy(picture[0])
+    u3["item_id"] = "u3"
+    picture.append(u3)
+    return doc
+
+
+def test_trim_reports_every_use_it_shifts_with_both_windows():
+    # u1 [0,72) shrinks to [0,60); u2 is authored after it, so the
+    # sequential track places it 12 frames earlier although nothing of
+    # u2 was rewritten. The trailing gap is derived at [132,144).
+    result = edit.trim(BASIS, "C0/picture/u1", 60, dry_run=True)
+    assert result.status == "previewed"
+    assert result.response["results"] == [{
+        "id": "trim", "status": "previewed",
+        "changed_ids": [TRAILING, "C0/picture/u1", U2],
+        "windows": [window(U2, (72, 144), (60, 132))],
+        "diagnostics": []}]
+    assert result.response["patch"] == [{
+        "path": "film/tracks[0]/items[0]/duration",
+        "before": frames(72), "after": frames(60)}]
+    assert [entry["path"] for entry in result.response["patch"]] \
+        == ["film/tracks[0]/items[0]/duration"]  # u2 itself is untouched
+    applied = edit.trim(BASIS, "C0/picture/u1", 60)
+    assert applied.response["results"][0]["status"] == "applied"
+    assert [r for r in applied.response["results"][0].items()
+            if r[0] != "status"] \
+        == [(k, v) for k, v in result.response["results"][0].items()
+            if k != "status"]
+    assert film_range(applied.document, "C0/picture/u1") \
+        == {"start": 0, "end": 60, "unit": "frames"}
+    assert film_range(applied.document, U2) \
+        == {"start": 60, "end": 132, "unit": "frames"}
+
+
+def test_trim_of_the_last_use_reports_only_it_and_the_trailing_gap():
+    # Nothing follows u2, so no other placement moves and the result
+    # carries no windows at all: the v0 shape of Section 12.3.
+    for result in (edit.trim(BASIS, U2, 132),
+                   edit.apply(BASIS, read(TRIM))):
+        assert result.status == "applied"
+        assert result.response["results"][0] == {
+            "id": result.response["results"][0]["id"], "status": "applied",
+            "changed_ids": [TRAILING, U2], "diagnostics": []}
+    # The three-use track: trimming u3, the last use, shifts nobody.
+    doc = three_uses()
+    last = edit.trim(doc, "C0/picture/u3", 222)
+    assert last.status == "applied"
+    assert last.response["results"][0] == {
+        "id": "trim", "status": "applied",
+        "changed_ids": [TRAILING, "C0/picture/u3"], "diagnostics": []}
+    assert film_range(last.document, U2) == {"start": 84, "end": 156,
+                                             "unit": "frames"}
+    # A trim past the last use of the member is refused as before.
+    assert edit.trim(doc, "C0/picture/u3", 260).status == "refused"
+
+
+def test_move_reports_the_placed_use_and_no_other():
+    doc = gapped()
+    untouched = copy.deepcopy(doc)
+    later = edit.move(doc, U2, 90)
+    assert later.status == "applied"
+    assert later.response["results"][0] == {
+        "id": "move", "status": "applied",
+        "changed_ids": ["C0/picture/g1", "C0/picture/g2"],
+        "windows": [window(U2, (84, 156), (90, 162))],
+        "diagnostics": []}
+    earlier = edit.move(doc, U2, 78)
+    assert earlier.response["results"][0]["windows"] \
+        == [window(U2, (84, 156), (78, 150))]
+    # Placing a use at its own start moves nothing and reports nothing.
+    same = edit.move(doc, U2, 84)
+    assert same.status == "applied" and same.response["patch"] == []
+    assert same.response["results"][0] == {
+        "id": "move", "status": "applied", "changed_ids": [],
+        "diagnostics": []}
+
+    # With a third use behind it, still only the moved use is reported:
+    # u1 [0,72) and u3 [162,234) keep their windows, the gaps absorb it.
+    doc = three_uses()
+    untouched = copy.deepcopy(doc)
+    moved = edit.move(doc, U2, 90)
+    assert moved.status == "applied"
+    assert moved.response["results"][0] == {
+        "id": "move", "status": "applied",
+        "changed_ids": ["C0/picture/g1", "C0/picture/g2"],
+        "windows": [window(U2, (84, 156), (90, 162))],
+        "diagnostics": []}
+    assert film_range(moved.document, "C0/picture/u3") \
+        == {"start": 162, "end": 234, "unit": "frames"}
+    assert doc == untouched
+
+
+def test_move_of_the_last_use_reports_it_and_the_trailing_gap():
+    doc = read(BASIS)
+    doc["film"]["duration"] = frames(300)
+    # u2 takes 18 frames from the derived trailing gap: [72,144) ->
+    # [90,162); the trailing gap moves from [144,300) to [162,300).
+    moved = edit.move(doc, U2, 90, dry_run=True)
+    assert moved.status == "previewed"
+    assert moved.response["results"][0] == {
+        "id": "move", "status": "previewed",
+        "changed_ids": ["C0/picture/gap-1", TRAILING],
+        "windows": [window(U2, (72, 144), (90, 162))],
+        "diagnostics": []}
+    assert moved.response["patch"] == [{
+        "path": "film/tracks[0]/items[1]",
+        "after": {"item_id": "gap-1", "kind": "gap",
+                  "duration": frames(18)}}]
+
+
+def test_audio_edits_report_sample_windows():
+    # music: score [0,288000), g1 1 s, s2 [336000,624000), g2 2 s in
+    # samples; the items sum to 720000 samples and the 400-frame film is
+    # 800000, so the trailing gap is [720000,800000).
+    doc = audio_gapped(seconds(1), seconds(2))
+    untouched = copy.deepcopy(doc)
+    score, s2 = "C0/music/score", "C0/music/s2"
+    # The score ends 2000 samples (one frame) earlier: s2 and the
+    # trailing gap follow by exactly 2000 samples.
+    trimmed = edit.trim(doc, score, 286000)
+    assert trimmed.status == "applied", trimmed.diagnostics
+    assert trimmed.response["results"][0] == {
+        "id": "trim", "status": "applied",
+        "changed_ids": ["C0/music/gap/trailing", s2, score],
+        "windows": [window(s2, (336000, 624000), (334000, 622000), "samples")],
+        "diagnostics": []}
+    assert film_range(trimmed.document, s2) \
+        == {"start": 334000, "end": 622000, "unit": "samples"}
+    assert picture_at(trimmed.document, 100) == picture_at(doc, 100)
+    assert trimmed.response["patch"] == [{
+        "path": "film/tracks[1]/items[0]/duration",
+        "before": {"num": "288000", "den": "1", "unit": "samples"},
+        "after": {"num": "286000", "den": "1", "unit": "samples"}}]
+
+    # A one-frame move of s2: [336000,624000) -> [338000,626000).
+    moved = edit.move(doc, s2, frames(169))
+    assert moved.status == "applied", moved.diagnostics
+    assert moved.response["results"][0]["windows"] \
+        == [window(s2, (336000, 624000), (338000, 626000), "samples")]
+    assert [r for r in moved.response["results"][0]["changed_ids"]
+            if r.startswith("C0/picture")] == []
+    assert doc == untouched
+
+
+def test_each_operation_of_a_batch_reports_its_own_shifted_uses():
+    # op1 trims u1 to 60 frames: u2 [72,144) -> [60,132), gap [132,144).
+    # op2 then trims u2 to 48 frames from where op1 left it: u2
+    # [60,132) -> [60,108), the trailing gap [132,144) -> [108,144), and
+    # nothing is placed after u2.
+    request = {"schema_version": 0, "profile_id": PROFILE,
+               "basis": {"document_id": "doc/cafe-twice", "basis_id": "C0"},
+               "operations": [
+                   {"id": "op1", "op": "trim_use", "target": "C0/picture/u1",
+                    "expected_duration": frames(72), "duration": frames(60)},
+                   {"id": "op2", "op": "trim_use", "target": U2,
+                    "expected_duration": frames(72), "duration": frames(48)}]}
+    result = edit.apply(BASIS, request, dry_run=True)
+    assert result.status == "previewed"
+    assert result.response["results"] == [
+        {"id": "op1", "status": "previewed",
+         "changed_ids": [TRAILING, "C0/picture/u1", U2],
+         "windows": [window(U2, (72, 144), (60, 132))],
+         "diagnostics": []},
+        {"id": "op2", "status": "previewed",
+         "changed_ids": [TRAILING, U2], "diagnostics": []}]
+    assert film_range(result.document, U2) \
+        == {"start": 60, "end": 108, "unit": "frames"}
+    # A refused batch still reports nothing as changed.
+    request["operations"][1]["expected_duration"] = frames(60)
+    refused = edit.apply(BASIS, request)
+    assert refused.status == "refused" and refused.response["patch"] is None
+    assert refused.response["results"] == [
+        {"id": "op1", "status": "refused", "changed_ids": [],
+         "diagnostics": []},
+        {"id": "op2", "status": "refused", "changed_ids": [],
+         "diagnostics": [{
+             "stage": "operation", "code": "STALE_BASIS",
+             "operation_index": 1,
+             "path": "film/tracks[0]/items[1]/duration",
+             "expected": frames(60), "actual": frames(72),
+             "remedy": "re-inspect and reissue the batch"}]}]
+
+
+def test_wrong_target_probe_shows_the_shifted_neighbour(tmp_path):
+    # The OCD-9c planted wrong target: the Step T request retargeted to
+    # u1 (also 72 frames) is a coherent edit and is applied. Before this
+    # change its result named only u1 and the derived gap; the u2 it
+    # dragged 12 frames earlier, the evidence that the wrong placement
+    # was trimmed, was invisible.
+    request = trim_request(target="C0/picture/u1")
+    request["expected_reads"] = [{
+        "path": "film/tracks[0]/items[0]/duration", "value": frames(72)}]
+    result = edit.apply(BASIS, request)
+    assert result.status == "applied"
+    assert result.response["results"][0] == {
+        "id": "op1", "status": "applied",
+        "changed_ids": [TRAILING, "C0/picture/u1", U2],
+        "windows": [window(U2, (72, 144), (60, 132))],
+        "diagnostics": []}
+    assert film_range(result.document, U2)["start"] == 60
+    # The same response on the wire, dry-run, file untouched.
+    doc, ops = tmp_path / "basis.json", tmp_path / "ops.json"
+    before = BASIS.read_bytes()
+    doc.write_bytes(before)
+    ops.write_text(json.dumps(request), encoding="utf-8")
+    outcome = run_cli(str(doc), "--ops", str(ops), "--dry-run", "--json")
+    assert outcome.returncode == 0, outcome.stderr
+    wire = json.loads(outcome.stdout)
+    assert wire["status"] == "previewed"
+    assert wire["results"][0]["changed_ids"] \
+        == [TRAILING, "C0/picture/u1", U2]
+    assert wire["results"][0]["windows"] == [{
+        "id": U2, "before": {"start": frames(72), "end": frames(144)},
+        "after": {"start": frames(60), "end": frames(132)}}]
+    assert doc.read_bytes() == before

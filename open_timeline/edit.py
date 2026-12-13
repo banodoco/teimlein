@@ -10,10 +10,11 @@ refused batch leaves the file byte-for-byte as it was.
 A batch runs against a validated, immutable basis. Every operation is
 tried on a private copy; the first failure, in request order, refuses
 the whole batch (``status: refused``, ``patch: null``, every
-``changed_ids`` empty). The response is the exact Section 12.3 shape:
-it echoes the basis, lists each operation with the scoped IDs it
-changed, and carries the normalised view diff (paths with before and
-after values) between the basis and the result.
+``changed_ids`` empty). The response is the Section 12.3 shape: it
+echoes the basis, lists each operation with the scoped IDs it changed
+and the film windows of the uses it shifted, and carries the normalised
+view diff (paths with before and after values) between the basis and
+the result.
 
 The v0 wire catalogue is unchanged: a request accepts exactly
 ``trim_use``, ``set_pin``, ``clear_pin``, ``set_default`` and
@@ -44,6 +45,34 @@ placements resolve; otherwise the batch is refused with the diagnostic
 of the stage that fails. A result whose canonical rewrite would change
 an exact number is refused with ``PRESERVATION_REQUIRED``. All time
 arithmetic is exact (``fractions.Fraction``); no clock is ever a float.
+
+Decisions
+---------
+A track is sequential (Section 6.3), so a use's film window is the sum
+of the item durations before it. A trim or a move changes that sum, and
+every use placed after the edited item moves with it although its
+authored record is untouched. Section 12 requires a response to name
+scoped IDs, starts and windows, so an applied or previewed
+``trim_use`` or ``move_use`` result reports them:
+
+- ``changed_ids`` also lists every other use whose film window changed
+  (the uses a trim of an earlier item shifted). They carry no record
+  change, so the patch alone cannot show them.
+- ``windows`` is a list of ``{"id", "before", "after"}`` for every use
+  whose film window changed and whose authored record did not: the
+  shifted uses above and the use a ``move_use`` placed. ``before`` and
+  ``after`` are ``{"start", "end"}`` in exact Section 3.1 wire form, in
+  the track's native unit (``frames`` for a picture track, ``samples``
+  for an audio track), relative to the document the operation was
+  given. The key is absent when there is nothing to report, so the v0
+  response shape of a result is unchanged for an operation that shifts
+  no use; a refused batch never carries it.
+
+A trim's own target keeps its record change in ``changed_ids`` and the
+patch and gets no window entry; a move's target has no record change,
+so its window is how the result names it. Both follow the existing
+exact Section 12.3 assertions. The derived trailing gap is listed in
+``changed_ids`` as before and has no window entry: it is not a use.
 """
 
 from __future__ import annotations
@@ -322,9 +351,54 @@ def _trailing(data, clock):
     return out
 
 
-def _changed_ids(before, after, clock):
-    """Scoped IDs whose authored record or derived window changed."""
-    ids = set()
+def _windows(data, clock):
+    """Film window of every use, in placement order.
+
+    ``{placement path: (start, end, family)}`` in exact native units
+    (Section 6.3: starts are cumulative item durations).
+    """
+    out = {}
+    film = data["film"]
+    for track in film["tracks"]:
+        base = f"{film['id']}/{track['id']}/"
+        end = Fraction(0)
+        for item in track["items"]:
+            start, end = end, end + clock.native(item["duration"],
+                                                track["family"])
+            if item["kind"] == "use":
+                out[base + item["item_id"]] = (start, end, track["family"])
+    return out
+
+
+def _shifted(before, after, clock):
+    """Uses whose film window changed: ``{placement path: window}``.
+
+    Each window is the ``{"id", "before", "after"}`` record of the
+    module docstring, in placement order. An operation never adds or
+    removes a use, so a use missing from either document is not shifted.
+    """
+    def bounds(start, end, unit):
+        return {"start": _wire(start, unit), "end": _wire(end, unit)}
+
+    was, now = _windows(before, clock), _windows(after, clock)
+    out = {}
+    for path, (start, end, family) in now.items():
+        old = was.get(path)
+        if old is not None and old[:2] != (start, end):
+            unit = _NATIVE_UNIT[family]
+            out[path] = {"id": path,
+                         "before": bounds(old[0], old[1], unit),
+                         "after": bounds(start, end, unit)}
+    return out
+
+
+def _changed_ids(before, after, clock, shifted=()):
+    """Scoped IDs whose authored record or derived window changed.
+
+    ``shifted`` names uses whose film window changed without a record
+    change; they are listed like the records.
+    """
+    ids = set(shifted)
     film_id = before["film"]["id"]
     for old_track, new_track in zip(before["film"]["tracks"],
                                    after["film"]["tracks"]):
@@ -615,6 +689,18 @@ def _resolved(data, target):
 # The batch engine
 # ---------------------------------------------------------------------------
 
+def _result(op_id, status, changed_ids, windows=()):
+    """One applied or previewed operation result (Section 12.3).
+
+    ``windows`` is carried only when it is not empty.
+    """
+    out = {"id": op_id, "status": status, "changed_ids": changed_ids}
+    if windows:
+        out["windows"] = windows
+    out["diagnostics"] = []
+    return out
+
+
 def _ops_of(request):
     ops = request.get("operations") if isinstance(request, dict) else None
     return ops if isinstance(ops, list) else []
@@ -674,13 +760,18 @@ def _execute(data, request, *, dry_run, extra=()):
             working, diagnostics = _shared(working, op, index)
         if diagnostics:
             return _refused(data, request, index, diagnostics)
+        status = "previewed" if dry_run else "applied"
+        changed = _changed_ids(before, working, clock)
+        windows = []
         if op["op"] in _TIME_CHANGING:
             timed.append((index, op["target"], _resolved(before, op["target"])))
-        results.append({
-            "id": op["id"],
-            "status": "previewed" if dry_run else "applied",
-            "changed_ids": _changed_ids(before, working, clock),
-            "diagnostics": []})
+            shifted = _shifted(before, working, clock)
+            # A use the edit shifted without touching its record is a
+            # change of its own (the use a move placed included).
+            windows = [shifted[path] for path in shifted
+                       if path not in changed]
+            changed = sorted(set(changed) | (set(shifted) - {op["target"]}))
+        results.append(_result(op["id"], status, changed, windows))
     # An accepted result is a valid, resolvable, preservable document.
     blocking = text.validate_document(working).diagnostics
     try:
