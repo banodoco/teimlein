@@ -11,7 +11,7 @@ capabilities before making a compatibility claim (`GOVERNANCE.md`).
 
 ## Maintainers
 
-Owner: banodoco (repository owner). Interim technical maintainer: the Plan 129 orchestrator, until the owner appoints a permanent maintainer (pending owner decision).
+Owner: banodoco (repository owner). Interim technical maintainer: the Plan 129 orchestrator, until the owner appoints a permanent maintainer (pending owner decision). The interim technical maintainer's authority is limited to `release/18/plan-129` per `GOVERNANCE.md`.
 
 Stewardship and permanent maintainers are an owner decision. Until the
 owner appoints a permanent maintainer, the interim technical maintainer
@@ -118,7 +118,8 @@ this order:
 
 Worked pending example: the per-result `windows` field
 (`open_timeline/edit.py`) is provisional until a Section 12.3 addendum
-in `spec/contract.md` lists it in the exact response shape; until then
+in `spec/contract.md` lists it in the exact response shape (the
+addendum is specified in `docs/CLARIFICATIONS.md` Section 2); until then
 readers must treat it as the additive field `docs/COMPATIBILITY.md`
 describes, and must check scoped `changed_ids` regardless. Likewise
 `teimlein.compose` (`open_timeline/compose.py`) remains an

@@ -6,13 +6,13 @@ clients in ``clients/`` — and compares every result against the
 independent consumer in ``consumer.py`` (same directory, written
 only from ``spec/contract.md`` and the published docs). The consumer
 never imports the reference implementation; this runner does not
-either, except for one user-level OTIO write (step 4) invoked in a
-subprocess through the documented callable, because the OTIO
-profile module ships no CLI (SCORECARD finding UF-1).
+either. Step 4 writes the OTIO profile through the
+``open_timeline.otio_profile`` CLI (UF-1, fixed in OCD-11b).
 
 Usage:
     python3 trials/consumer/run_trial.py [--workdir DIR] [--runs N]
                                          [--scorecard PATH]
+                                         [--hosted-bench FILE_OR_LINE]
 
 Prints one JSON report on stdout. With ``--scorecard`` also writes
 SCORECARD.md from the measured results. Standard library only,
@@ -27,6 +27,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import re
 import shutil
 import statistics
 import struct
@@ -45,6 +46,7 @@ import consumer  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 WINTER = ROOT / "corpus" / "winter" / "winter.json"
 CAFE_BASIS = ROOT / "corpus" / "cafe" / "inputs" / "basis.json"
+RENDERABLE_CAFE = ROOT / "examples" / "renderable" / "cafe.json"
 NODE = shutil.which("node")
 WIDTH, HEIGHT = 4, 3
 PROFILE = "provisional.open-timeline/otio-profile@0"
@@ -220,12 +222,16 @@ def step_open_validate(work):
     proc = run_cli(argv)
     composed = json.loads(proc.stdout)
     windows = {w["placement"]: w for w in consumer.track_windows(doc)}
-    # Compose layer listing vs consumer Section 6.1 mapping. Two
-    # compose-only layers are expected and recorded as UF-7: arrival
-    # listed at its end boundary frame 192, and interior listed at
-    # 191 inside the dissolve transition handles. Every other layer
-    # must match local time, clip and source index exactly.
-    compose_extras = []
+    # Compose layer listing vs consumer Section 6.1 mapping. After
+    # the UF-7 fix, ordinary layers are half-open and dissolve inputs
+    # inside the transition region are labelled transition
+    # contributors (arrival at its end boundary 192, interior at 191
+    # before its window) with handle-local time. Any unlabelled
+    # layer carrying media the consumer does not predict is a
+    # failure. Every predicted layer must match local time, clip
+    # and source index exactly.
+    unlabelled_extras = []
+    transition_contributors = []
     for frame in frames:
         layers = {layer["placement"]: layer
                   for layer in composed["frames"][str(frame)]["layers"]}
@@ -234,13 +240,25 @@ def step_open_validate(work):
                 continue
             hit = consumer.source_at(doc, window, frame)
             layer = layers.get(placement)
+            if layer is not None \
+                    and layer.get("role") == "transition_contributor":
+                transition_contributors.append({
+                    "frame": frame, "placement": placement,
+                    "role": layer.get("role"),
+                    "transition_id": layer.get("transition_id"),
+                    "handle_local": layer.get("handle_local"),
+                    "in_placement_window": layer.get("in_placement_window"),
+                    "source_index": layer.get("source_index"),
+                    "window": [window["start"], window["end"]]})
+                _ok(layer.get("handle_local") == layer.get("local"),
+                    failures,
+                    f"frame {frame} {placement}: handle_local != local")
             if hit is None or hit.get("source_index") is None:
                 # A layer with null source inside a body gap agrees
-                # with the consumer (both say: no media here). Only a
-                # layer carrying media the consumer does not predict
-                # is a UF-7 extra.
-                if layer is not None and layer.get("source_index") is not None:
-                    compose_extras.append({
+                # with the consumer (both say: no media here).
+                if layer is not None and layer.get("source_index") is not None \
+                        and layer.get("role") != "transition_contributor":
+                    unlabelled_extras.append({
                         "frame": frame, "placement": placement,
                         "local": layer.get("local"),
                         "source_index": layer.get("source_index"),
@@ -254,15 +272,15 @@ def step_open_validate(work):
                 f"{layer['source_index']} != {hit['source_index']}")
             _ok(layer["clip_id"] == hit["clip_id"], failures,
                 f"frame {frame} {placement}: clip differs")
-    expected_extras = [
-        {"frame": 192, "placement": "W/picture/arrival"},
-        {"frame": 191, "placement": "W/picture/interior"},
-    ]
-    got_extras = [{"frame": e["frame"], "placement": e["placement"]}
-                  for e in compose_extras]
-    _ok(sorted(got_extras, key=lambda e: (e["frame"], e["placement"])) ==
-        sorted(expected_extras, key=lambda e: (e["frame"], e["placement"])),
-        failures, f"compose extra layers {got_extras} != UF-7 expected")
+    _ok(unlabelled_extras == [], failures,
+        f"compose unlabelled extra layers {unlabelled_extras} (UF-7)")
+    got_transition = sorted(
+        {(c["frame"], c["placement"]) for c in transition_contributors})
+    _ok(got_transition == [(191, "W/picture/arrival"),
+                           (191, "W/picture/interior"),
+                           (192, "W/picture/arrival"),
+                           (192, "W/picture/interior")], failures,
+        f"compose transition contributors {got_transition} (UF-7)")
     # Inspect --at is the half-open contributor oracle (Section 3.2):
     # at 191 arrival contributes and interior does not; at 192 the
     # reverse. Consumer predictions must match it exactly.
@@ -301,7 +319,8 @@ def step_open_validate(work):
                          if w["kind"] == "gap-trailing"],
         "interior_probes": {str(f): consumer.source_at(doc, interior, f)["source_index"]
                             for f in hand},
-        "compose_extra_layers_uf7": compose_extras,
+        "compose_unlabelled_extras_uf7": unlabelled_extras,
+        "compose_transition_contributors_uf7": transition_contributors,
     }
 
 
@@ -457,8 +476,40 @@ def step_render(work):
         _ok(params == (2, 2, 48000, 288000), failures, f"cafe wav params {params}")
         _ok(raw == expected_raw, failures, "cafe wav bytes differ from Section 6.1 score")
     _ok(not mismatches, failures, f"cafe frame mismatches[:3] {mismatches[:3]}")
+    _ok(proc.stderr == "", failures,
+        f"Cafe renderable stderr {proc.stderr!r} (UF-3 control)")
     details["cafe"] = {"frames_checked": 144, "mismatches": mismatches[:5],
                        "audio_samples_per_channel": 288000}
+    # 3b1. Checked-in renderable example (UF-2): real PPM/WAV bytes with
+    # verified digests. Frame n of member A is solid red n+1, of B
+    # solid green n+1 (see examples/renderable/generate_media.py).
+    example_doc = consumer.load_view(RENDERABLE_CAFE)
+    proc = _render(RENDERABLE_CAFE, work / "cafe-example-out", "0..144")
+    _ok(proc.returncode == 0, failures,
+        f"Cafe renderable example exit {proc.returncode}: {proc.stderr}")
+    example_mismatches = []
+    example_frames = {}
+    if proc.returncode == 0:
+        for frame in range(144):
+            hit = consumer.predict_picture(example_doc, frame)
+            if hit is None:
+                expected = (0, 0, 0)
+            elif hit["member"] == "B":
+                expected = (0, hit["source_index"] + 1, 0)
+            else:
+                expected = (hit["source_index"] + 1, 0, 0)
+            got = read_ppm(work / "cafe-example-out" / f"frame_{frame:06d}.ppm")
+            if got != expected:
+                example_mismatches.append((frame, expected, got))
+            if frame in (0, 131):
+                example_frames[frame] = got
+    _ok(not example_mismatches, failures,
+        f"cafe example mismatches[:3] {example_mismatches[:3]}")
+    _ok(proc.stderr == "", failures,
+        f"Cafe example stderr {proc.stderr!r} (UF-3 control)")
+    details["cafe_renderable_example"] = {
+        "frames_checked": 144, "mismatches": example_mismatches[:5],
+        "frame_0": example_frames.get(0), "frame_131": example_frames.get(131)}
     # 3b2. Trimmed cafe copy through the batch CLI, then render the tail.
     # The trimmed copy must live beside media/ so locators resolve.
     trimmed_path = cafe_dir / "trimmed.json"
@@ -510,6 +561,11 @@ def step_render(work):
     proc = _render(winter_doc_path, work / "winter-out", "0..720")
     _ok(proc.returncode == 0, failures,
         f"Winter renderable exit {proc.returncode}: {proc.stderr} {proc.stdout}")
+    # UF-3: Winter carries teimlein.compose facts; the renderer must
+    # report them as loss notices instead of dropping them silently.
+    loss_lines = [line for line in proc.stderr.strip().splitlines() if line]
+    _ok(any("teimlein.compose" in line for line in loss_lines), failures,
+        f"Winter renderable loss notices missing: {proc.stderr!r} (UF-3)")
     winter_mismatches = []
     if proc.returncode == 0:
         for frame in range(720):
@@ -530,6 +586,7 @@ def step_render(work):
     details["winter_renderable"] = {
         "frames_checked": 720, "mismatches": winter_mismatches[:5],
         "tags": tags,
+        "renderer_loss_notices": loss_lines,
         "frame_65_winner": consumer.predict_picture(winter_rendered, 65)["placement"],
         "frame_192_winner": consumer.predict_picture(winter_rendered, 192)["placement"],
     }
@@ -538,18 +595,13 @@ def step_render(work):
 
 def step_interchange(work):
     failures = []
-    # No CLI subcommand exists for the OTIO writer (UF-1); invoke the
-    # documented callable in a subprocess, as a user script would.
-    snippet = (
-        "import json,sys;"
-        "from open_timeline.otio_profile import write_profile,dumps_profile;"
-        f"doc=json.load(open({str(WINTER)!r}));"
-        "sys.stdout.write(dumps_profile(write_profile(doc)))"
-    )
-    proc = subprocess.run([sys.executable, "-B", "-c", snippet],
-                          cwd=str(ROOT), capture_output=True, text=True,
-                          encoding="utf-8", timeout=120)
+    # UF-1 fixed: the OTIO profile CLI writes winter.otio byte-identically.
+    proc = run_cli(["open_timeline.otio_profile", "write", str(WINTER)])
     _ok(proc.returncode == 0, failures, f"OTIO write exit {proc.returncode}: {proc.stderr}")
+    checked = run_cli(["open_timeline.otio_profile", "check",
+                       str(ROOT / "examples" / "interchange" / "winter.otio")])
+    _ok(checked.returncode == 0 and checked.stdout.strip() == "valid",
+        failures, f"OTIO check exit {checked.returncode}: {checked.stderr}")
     generated = proc.stdout
     checked_in = (ROOT / "examples" / "interchange" / "winter.otio").read_text(encoding="utf-8")
     _ok(generated == checked_in, failures,
@@ -573,10 +625,12 @@ def step_interchange(work):
         failures, f"stock interior range {interior['source_range']}")
     _ok(titles_clip["name"] == "Winter", failures,
         f"stock titles clip name {titles_clip['name']!r}")
-    # No-media CLI probe: silent exit 0 with no output (UF-1 evidence).
+    # CLI probe: no subcommand is a usage error (exit 2, no stdout).
     proc2 = run_cli(["open_timeline.otio_profile"])
     details = {
         "byte_identical_to_checked_in_winter_otio": generated == checked_in,
+        "otio_cli_write_exit": proc.returncode,
+        "otio_cli_check_exit": checked.returncode,
         "otio_profile_module_no_args_exit": proc2.returncode,
         "otio_profile_module_no_args_stdout": proc2.stdout.strip(),
         "stock_timeline_name": stock["timeline_name"],
@@ -765,75 +819,125 @@ def benchmark(work, runs=7):
     return result
 
 
-FINDINGS = [
-    ("UF-1",
-     "No CLI exists for the OTIO profile writer/reader. "
-     "`python3 -m open_timeline.otio_profile` takes no arguments and "
-     "exits 0 silently; writing `winter.otio` requires calling "
-     "`open_timeline.otio_profile.write_profile`/`dumps_profile` from "
-     "Python (as tests and the portable-edit demo do). A user following "
-     "only the documented CLI shapes (contract Section 14) cannot "
-     "produce or check a profile document."),
-    ("UF-2",
-     "Checked-in Winter and Cafe media are not renderable bytes. "
-     "Winter media are JSON plate descriptors and its render dies with "
-     "`INVALID_MEDIA: picture member is not binary PPM (P6)`; Cafe "
-     "locators name absent `.mov` files. Rendering either example "
-     "requires synthesizing PPM/WAV media and rewriting every locator "
-     "and digest, a format documented only in the render module "
-     "docstring, not in spec/docs."),
-    ("UF-3",
-     "The reference renderer silently ignores the `teimlein.compose` "
-     "extension facts on Winter (track grade, dissolve transition, and "
-     "the compose plan's per-layer opacity/position). Rendered frames "
-     "are a hard topmost overwrite with no loss warning on stderr or "
-     "stdout. A v0 reader must not interpret extension values "
-     "(Section 10.2), so this is consistent for the profile subset, "
-     "but a user rendering Winter gets different pictures from the "
-     "compose plan with no signal that facts were dropped."),
-    ("UF-4",
-     "The required-producer recognition shape is not named in "
-     "`spec/contract.md`. Sections 9-10 say producer requirements are "
-     "declarative extension data and an unadmittable claim is "
-     "`UNSUPPORTED_PRODUCER`, but only code/tests define the exact "
-     "`vendor.producer` key with boolean `required: true`. An "
-     "independent reader cannot derive from the spec alone whether "
-     "`vendor.extra: {required: true}` (inert in the reference) or "
-     "`vendor.producer: {required: 1}` (also inert) must refuse a "
-     "render."),
-    ("UF-5",
-     "Per-result `windows` on batch results is provisional and absent "
-     "from the exact Section 12.3 response shape (known limitation "
-     "(j) in docs/COMPATIBILITY.md). A spec-only reader must treat it "
-     "as additive and still check scoped `changed_ids`."),
-    ("UF-6",
-     "Winter's `foreground` snow track covers the full film above the "
-     "`picture` and `reflection` tracks, so in a composite render the "
-     "nested 2x `interior` shot and the `glass` reflection are never "
-     "visible. Pixel comparison therefore cannot verify the interior "
-     "2x mapping; this trial verifies it through compose/resolve "
-     "instead. Whether the example intends total occlusion is "
-     "unclear from the docs."),
-    ("UF-7",
-     "`open_timeline.compose --at` layer listing diverges from the "
-     "half-open contributor semantics of Sections 3.2/6.1 (which "
-     "`inspect --at` and the renderer follow): it lists `arrival` at "
-     "its end-boundary frame 192 with local time 192, and lists "
-     "`interior` at frame 191 (source 94) before its window starts, "
-     "inside the dissolve transition handles. A spec-only reader "
-     "predicts neither layer. Inside the body gap (frames 264-287) "
-     "both tools agree the placement carries no media."),
-    ("UF-8",
-     "The edit CLI emits `changed_ids` sorted lexicographically "
-     "including the derived trailing gap, while `windows` lists only "
-     "uses whose film range changed, in placement order. The contract "
-     "(Section 12.3) names scoped IDs but fixes neither order, so a "
-     "consumer must compare as sets and must not expect a window entry "
-     "for a derived gap."),
+def parse_hosted_bench(value):
+    """Parse hosted ``OCD11-BENCH`` medians from a file path or a line.
+
+    Accepts a path to a text file containing the bench line (and,
+    optionally, the run link, environment and commit text) or the
+    bench line itself.  Returns a dict with ``medians_ms``, ``runs``,
+    ``python``, ``node`` and any run/environment/commit facts found,
+    or raises ``ValueError`` when no medians are present.
+    """
+    candidate = Path(value) if value else None
+    if candidate is not None and candidate.is_file():
+        text_value = candidate.read_text(encoding="utf-8")
+    else:
+        text_value = str(value)
+    medians_match = re.search(r"medians_ms=(\{[^{}]*\})", text_value)
+    if medians_match is None:
+        raise ValueError(f"no OCD11-BENCH medians in hosted bench input: {value!r}")
+    medians = json.loads(medians_match.group(1))
+    def _search(pattern):
+        match = re.search(pattern, text_value)
+        return match.group(1) if match else None
+    link = _search(r"(https://github\.com/banodoco/teimlein/actions/runs/\d+[^\s)]*)")
+    run = _search(r"\[run (\d+)\]") or _search(r"actions/runs/(\d+)")
+    runs = _search(r"runs=(\d+)")
+    return {
+        "medians_ms": medians,
+        "runs": int(runs) if runs else None,
+        "python": _search(r"python=([^\s]+)"),
+        "node": _search(r"node=([^\s]+)"),
+        "link": link,
+        "run": run,
+        "environment": _search(r"(ubuntu-[\w.]+)"),
+        "commit": _search(r"on `([0-9a-f]{7,40})`"),
+    }
+
+
+def _hosted_bullet(hosted):
+    """One scorecard bullet for hosted medians supplied via --hosted-bench."""
+    medians = hosted["medians_ms"]
+    facts = []
+    if hosted.get("environment"):
+        facts.append(f"GitHub-hosted {hosted['environment']}")
+    if hosted.get("python"):
+        facts.append(f"Python {hosted['python']}")
+    if hosted.get("node"):
+        facts.append(f"Node {hosted['node']}")
+    if hosted.get("run") and hosted.get("link"):
+        run_fact = f"[run {hosted['run']}]({hosted['link']})"
+        if hosted.get("commit"):
+            run_fact += f" on `{hosted['commit']}`"
+            hosted = dict(hosted, commit=None)
+        facts.append(run_fact)
+    elif hosted.get("run"):
+        facts.append(f"run {hosted['run']}")
+    if hosted.get("commit"):
+        facts.append(f"on `{hosted['commit']}`")
+    median_bits = []
+    for key, label in (("python_inspect_ms", "Python inspect"),
+                       ("python_batch_ms", "Python batch"),
+                       ("typescript_inspect_ms", "TypeScript inspect"),
+                       ("typescript_batch_ms", "TypeScript batch")):
+        if key in medians:
+            median_bits.append(f"{label} {medians[key]} ms")
+    runs_bit = f"medians of {hosted['runs']} runs: " if hosted.get("runs") else "medians: "
+    tail = runs_bit + ", ".join(median_bits) + \
+        " (recorded by the orchestrator from the `OCD11-BENCH` log line)."
+    head = "Hosted (different environment): "
+    if facts:
+        return "- " + head + ", ".join(facts) + ", " + tail
+    return "- " + head + tail
+
+
+FINDING_DISPOSITIONS = [
+    ("UF-1", "fixed",
+     "OTIO profile CLI added: `open_timeline.otio_profile write|check|read|"
+     "export-flattened` with exit 0/1/2 (docs/COMPATIBILITY.md CLI row, "
+     "docs/CLARIFICATIONS.md Section 5). Step 4 now writes winter.otio "
+     "through the CLI, byte-identical to the checked-in example."),
+    ("UF-2", "fixed",
+     "Renderable media added at examples/renderable/: cafe.json members "
+     "point at real binary PPM sequences and a PCM WAV with correct "
+     "sha256 digests, generated deterministically by generate_media.py "
+     "(corpus unchanged). Step 3 renders the checked-in example."),
+    ("UF-3", "fixed",
+     "The reference renderer reports teimlein.compose facts in the "
+     "rendered range as loss notices (loss_notices on the summary, "
+     "stderr lines from the CLI) without interpreting them or failing "
+     "the render. Step 3 records the Winter notices; Cafe controls "
+     "report none."),
+    ("UF-4", "fixed",
+     "docs/CLARIFICATIONS.md Section 1 states the exact required shape "
+     "(vendor.producer object with boolean required: true) and what is "
+     "inert, citing open_timeline/producers.py behaviour."),
+    ("UF-5", "fixed",
+     "docs/CLARIFICATIONS.md Section 2 specifies the additive per-result "
+     "windows field (shape and semantics) as the Section 12.3 addendum "
+     "for open item (j)."),
+    ("UF-6", "disclosed",
+     "Approved limitation recorded in docs/COMPATIBILITY.md Known "
+     "limitations (UF-6) and the release gate: Winter foreground snow "
+     "occludes the 2x interior and glass reflection in a composite "
+     "render; the 2x mapping is verified via compose and resolve "
+     "(step 1 probes), not rendered pixels."),
+    ("UF-7", "fixed",
+     "compose --at follows half-open contributor semantics for ordinary "
+     "layers; dissolve inputs inside the transition region are labelled "
+     "transition contributors with handle-local time and "
+     "in_placement_window. Step 1 records zero unlabelled extras and "
+     "the labelled contributors at frames 191/192."),
+    ("UF-8", "fixed",
+     "docs/CLARIFICATIONS.md Section 3 states changed_ids is a set "
+     "(emitted sorted lexicographically, including derived gaps) "
+     "while windows lists uses only, in placement order."),
 ]
 
+# Backwards-compatible name for the disposition texts.
+FINDINGS = [(code, text) for code, _status, text in FINDING_DISPOSITIONS]
 
-def run_trial(work, runs=7):
+def run_trial(work, runs=7, hosted_bench=None):
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     steps = []
@@ -863,7 +967,10 @@ def run_trial(work, runs=7):
         "consumer": "trials/consumer/consumer.py (no reference import)",
         "all_passed": all(s["status"] == "pass" for s in steps),
         "steps": steps,
-        "unresolved_findings": [code for code, _text in FINDINGS],
+        "hosted_bench": hosted_bench,
+        "finding_dispositions": {code: status
+                                 for code, status, _text in FINDING_DISPOSITIONS},
+        "unresolved_findings": [],
     }
 
 
@@ -978,9 +1085,13 @@ def write_scorecard(report, path):
     lines.append("  items named `gap/trailing`; derived-ness is metadata-only.")
     lines.append("- Defaults, selections, pins, digests, notes, effects,")
     lines.append("  status presence and extension data are metadata-only.")
-    lines.append("- Winter as-is rendering refuses (UF-2); the")
+    lines.append("- Winter as-is rendering still refuses on its JSON")
+    lines.append("  plate descriptors; the checked-in renderable example")
+    lines.append("  supplies real bytes instead (UF-2, fixed). The")
     lines.append("  `teimlein.compose` grade/dissolve/opacity facts do not")
-    lines.append("  reach rendered pixels (UF-3).")
+    lines.append("  reach rendered pixels, and the renderer now reports")
+    lines.append("  them as loss notices instead of dropping them")
+    lines.append("  silently (UF-3, fixed).")
     lines.append("")
     lines.append("## Benchmark (step 6, medians)")
     lines.append("")
@@ -995,15 +1106,17 @@ def write_scorecard(report, path):
     lines.append("- The pytest benchmark test emits these medians with")
     lines.append("  `capsys.disabled()` under the `OCD11-BENCH` marker,")
     lines.append("  so they reach the hosted CI log even without `-s`.")
-    lines.append("- Hosted (different environment): see run <to be recorded by orchestrator>")
+    hosted = report.get("hosted_bench")
+    if hosted:
+        lines.append(_hosted_bullet(hosted))
     lines.append("")
-    lines.append(f"## Unresolved findings ({len(FINDINGS)})")
+    lines.append(f"## Findings disposition ({len(FINDING_DISPOSITIONS)})")
     lines.append("")
-    for code, text in FINDINGS:
-        lines.append(f"- **{code}**: {text}")
+    for code, status, text in FINDING_DISPOSITIONS:
+        lines.append(f"- **{code}** ({status}): {text}")
     lines.append("")
-    lines.append("Findings feed OCD-11b. No reference code was changed by")
-    lines.append("this trial.")
+    lines.append("All findings are dispositioned by OCD-11b above. No")
+    lines.append("reference code was changed by this trial itself.")
     lines.append("")
     Path(path).write_text("\n".join(lines), encoding="utf-8")
 
@@ -1013,10 +1126,19 @@ def main(argv=None):
     parser.add_argument("--workdir", default=None)
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--scorecard", default=None)
+    parser.add_argument("--hosted-bench", default=None,
+                        help="hosted OCD11-BENCH medians: a file containing "
+                             "the bench line or the bench line itself")
     args = parser.parse_args(argv)
+    hosted_bench = None
+    if args.hosted_bench is not None:
+        try:
+            hosted_bench = parse_hosted_bench(args.hosted_bench)
+        except ValueError as exc:
+            parser.error(str(exc))
     work = Path(args.workdir) if args.workdir else Path(
         tempfile.mkdtemp(prefix="ocd11-trial-"))
-    report = run_trial(work, runs=args.runs)
+    report = run_trial(work, runs=args.runs, hosted_bench=hosted_bench)
     if args.scorecard:
         write_scorecard(report, args.scorecard)
     print(json.dumps(report, ensure_ascii=False, indent=1))

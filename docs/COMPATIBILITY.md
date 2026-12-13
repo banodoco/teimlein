@@ -3,7 +3,8 @@
 This document records what version of each surface a reader may rely on,
 who may change it, and what a reader must do with a feature it does not
 understand. It is policy about the frozen contract, not a new contract:
-the normative text is `spec/contract.md`, merged changes follow
+the normative text is `spec/contract.md` (clarified, without
+amending it, by `docs/CLARIFICATIONS.md`), merged changes follow
 `GOVERNANCE.md`, and licences are in `LICENSE.md` and `LICENSES/`.
 Versioning and deprecation rules are in `docs/VERSIONING.md`; the
 release gate is in `docs/RELEASE-CHECKLIST.md`. Machine-checked
@@ -30,7 +31,7 @@ freeze, and nothing is inferred from a newer-looking value.
 | --- | --- | --- |
 | Code | Apache-2.0 | `LICENSES/Apache-2.0.txt` |
 | Prose and spec | CC BY 4.0 | `LICENSES/CC-BY-4.0.txt` |
-| Fixtures and corpus | CC0 1.0 | `LICENSES/CC0-1.0.txt` |
+| synthetic fixtures and synthetic sample media | CC0 1.0 | `LICENSES/CC0-1.0.txt` |
 
 `LICENSE.md` is the controlling summary: Apache License 2.0 for code,
 schemas, tests and build scripts; Creative Commons Attribution 4.0
@@ -41,7 +42,7 @@ material. Third-party material retains its own terms (see `LICENSE.md`).
 
 ## Maintainers
 
-Owner: banodoco (repository owner). Interim technical maintainer: the Plan 129 orchestrator, until the owner appoints a permanent maintainer (pending owner decision).
+Owner: banodoco (repository owner). Interim technical maintainer: the Plan 129 orchestrator, until the owner appoints a permanent maintainer (pending owner decision). The interim technical maintainer's authority is limited to `release/18/plan-129` per `GOVERNANCE.md`.
 
 Stewardship and permanent maintainers are an owner decision. The owner
 retains final authority over ownership, licensing, publication and
@@ -70,7 +71,7 @@ interim technical maintainer or a successor the owner appoints.
 | Section 12 batch wire | Batch protocol `0`; operations in the wire table below | frozen v0 | Owner only, by a new freeze stating a migration rule |
 | Per-result `windows` on Section 12 results | Added per-result field on time-changing results (`id`, `before`, `after`) | provisional | Interim maintainer by merged change, until promoted by a Section 12.3 addendum (see Known limitations) |
 | OTIO profile (`open_timeline/otio_profile.py`, Section 5) | `SerializableCollection.1`, `Clip.2`, `metadata.p` reversible mapping, OTIO `0.18.1` | frozen v0 (provisional identifier) | Owner only, by a new freeze |
-| CLI (Section 14, `open-timeline`; shipped as `python -m open_timeline.*`) | Frozen subcommand names in Section 14; module invocation is the current implementation | provisional | Interim maintainer by merged change under `GOVERNANCE.md` |
+| CLI (Section 14, `open-timeline`; shipped as `python -m open_timeline.*`) | Frozen subcommand names in Section 14; module invocation is the current implementation, including `open_timeline.otio_profile write`, `open_timeline.otio_profile check`, `open_timeline.otio_profile read` and `open_timeline.otio_profile export-flattened` (exit 0 ok, 1 refused, 2 unreadable) | provisional | Interim maintainer by merged change under `GOVERNANCE.md` |
 | Python client (`clients/python/client.py`) | Subprocess CLI wrapper; no editing rules of its own | implementation extension | Interim maintainer by merged change under `GOVERNANCE.md` |
 | TypeScript client (`clients/typescript/client.mjs`, `clients/typescript/client.d.ts`) | Subprocess CLI wrapper for Node; no editing rules of its own | implementation extension | Interim maintainer by merged change under `GOVERNANCE.md` |
 | Producers (`open_timeline/producers.py`) | Declaration schema `0`; Section 9.2 boundary frozen, invocation refused with `EXECUTION_DENIED` | provisional | Interim maintainer by merged change; a new admitted kind needs a new freeze |
@@ -212,6 +213,10 @@ typed `metadata.p` and survives condition (7) above. Interchange
 exports classify every fact they cannot carry natively (`exact`,
 `requires-convention`, `export-only`, `refused`, Section 10.3) and are
 never labelled editable or lossless unless every fact is `exact`.
+The authored profile itself may be labelled `editable` (its
+`metadata.p` round trip is exact and checker-verified) while
+exports never are: a flattened or other interchange export always
+reports `editable` false (see `docs/CLARIFICATIONS.md` Section 4).
 
 ## Change and deprecation
 
@@ -246,8 +251,8 @@ same list as its gate. Sources name the code that exhibits the limit.
   (`open_timeline/adapters.py`: `composite_over`, `compare_frames_at_times`,
   `flattening_report`).
 - (f) borrowed diagnostic codes INVALID_MEDIA, OUTPUT_EXISTS and INVALID_RANGE-for-timeout must be reconciled with §11.2 (OCD-10c condition 5)
-  (`open_timeline/render.py`, `open_timeline/adapters.py`,
-  `open_timeline/producers.py` use codes absent from the Section 11.2
+  (`open_timeline/render.py`, `open_timeline/adapters.py`
+  use codes absent from the Section 11.2
   catalogue in `spec/contract.md`; timeouts report `INVALID_RANGE`).
 - (g) the Python client does not wrap timeout or missing-interpreter errors in ClientError and has no output cap
   (`clients/python/client.py`: `_run` lets `TimeoutExpired` and
@@ -262,12 +267,20 @@ same list as its gate. Sources name the code that exhibits the limit.
   by that check alone; callers must check scoped `changed_ids`).
 - (j) a §12.3 addendum for `windows`
   (`open_timeline/edit.py` emits the per-result `windows` field that
-  the exact Section 12.3 shape in `spec/contract.md` does not yet list).
+  the exact Section 12.3 shape in `spec/contract.md` does not yet list;
+  the addendum shape and semantics are specified in
+  `docs/CLARIFICATIONS.md` Section 2 pending promotion by a new freeze).
 - (k) compose validation reports in object order rather than §7 stage order
   (`open_timeline/compose.py`).
 - (l) teimlein.compose is an implementation extension, not a v0 wire claim
   (`open_timeline/compose.py`: `NAMESPACE = "teimlein.compose"` lives in
   the Section 10.2 `extensions` envelope).
+- UF-6 (approved limitation, disclosed): Winter's `foreground` snow
+  track covers the full film above the `picture` and `reflection`
+  tracks, so in a composite render it occludes the nested 2x
+  `interior` shot and the `glass` reflection. The 2x interior
+  mapping is verified via compose and resolve, not via rendered
+  pixels (`open_timeline/compose.py`).
 
 
 

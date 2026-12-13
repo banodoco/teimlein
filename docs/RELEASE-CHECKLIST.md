@@ -10,7 +10,7 @@ evidence procedure, not a second policy.
 
 ## Maintainers
 
-Owner: banodoco (repository owner). Interim technical maintainer: the Plan 129 orchestrator, until the owner appoints a permanent maintainer (pending owner decision).
+Owner: banodoco (repository owner). Interim technical maintainer: the Plan 129 orchestrator, until the owner appoints a permanent maintainer (pending owner decision). The interim technical maintainer's authority is limited to `release/18/plan-129` per `GOVERNANCE.md`.
 
 Stewardship and permanent maintainers are an owner decision; a
 permanent steward and backup release contact must be recorded before
@@ -57,7 +57,8 @@ On a host with none of the project state carried over:
    `python3 -c "import opentimelineio; print(opentimelineio.__version__)"`
    output `0.18.1`.
 4. Run the TypeScript client parity tests on Node 22 (they are part of
-   the full suite).
+   the full suite). A Node-absent skip is "not a pass": without Node
+   the TypeScript client claim is unverified for that candidate.
 
 ## Hash verification
 
@@ -106,10 +107,11 @@ not claim a freeze or a release that depends on an open item.
 - (c) a relative admission root resolves against cwd (`open_timeline/adapters.py`)
 - (d) a setsid child escapes and admission is not a sandbox (`open_timeline/adapters.py`)
 - (e) stronger overlay and flattening proofs (OCD-10c condition 4) (`open_timeline/adapters.py`)
-- (f) borrowed diagnostic codes INVALID_MEDIA, OUTPUT_EXISTS and INVALID_RANGE-for-timeout must be reconciled with §11.2 (OCD-10c condition 5) (`open_timeline/render.py`, `open_timeline/adapters.py`, `open_timeline/producers.py`)
+- (f) borrowed diagnostic codes INVALID_MEDIA, OUTPUT_EXISTS and INVALID_RANGE-for-timeout must be reconciled with §11.2 (OCD-10c condition 5) (`open_timeline/render.py`, `open_timeline/adapters.py`)
 - (g) the Python client does not wrap timeout or missing-interpreter errors in ClientError and has no output cap (`clients/python/client.py`)
 - (h) clients do not guard '-'-prefixed arguments (`clients/python/client.py`, `clients/typescript/client.mjs`)
 - (i) expected_reads do not bind to the operation target (`open_timeline/edit.py`)
-- (j) a §12.3 addendum for `windows` (`spec/contract.md` Section 12.3, `open_timeline/edit.py`)
+- (j) a §12.3 addendum for `windows` (`spec/contract.md` Section 12.3, `open_timeline/edit.py`; specified in `docs/CLARIFICATIONS.md` Section 2 pending promotion)
 - (k) compose validation reports in object order rather than §7 stage order (`open_timeline/compose.py`)
 - (l) teimlein.compose is an implementation extension, not a v0 wire claim (`open_timeline/compose.py`)
+- UF-6 (approved limitation, disclosed): Winter's `foreground` snow track occludes the 2x interior and glass reflection in a composite render; the 2x mapping is verified via compose and resolve (`open_timeline/compose.py`)

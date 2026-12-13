@@ -242,6 +242,70 @@ def test_dissolve_region_handles_and_weights(plan):
     assert layer(plan, 215, "W/picture/interior")["source_index"] == 142
 
 
+def test_uf7_transition_contributors_are_labelled_at_191_and_192(plan):
+    # UF-7: ordinary contributors are half-open (Sections 3.2/6.1), so
+    # ``arrival`` [0,192) is not an ordinary layer at 192 and
+    # ``interior`` [192,480) is not an ordinary layer at 191.  Inside
+    # the dissolve region [168,216) both inputs remain, but labelled
+    # as transition contributors with their handle-local time.
+    windows = {row["placement"]: (row["first_frame"], row["last_frame"] + 1)
+               for row in plan["placements"]}
+
+    def split(frame):
+        ordinary, transition = [], []
+        for lay in plan["frames"][str(frame)]["layers"]:
+            target = transition if lay.get("role") == "transition_contributor" else ordinary
+            target.append(lay)
+        return ordinary, transition
+
+    ordinary, transition = split(191)
+    # The picture track yields to the dissolve, so neither input is an
+    # ordinary layer inside the region; both carry the transition label.
+    assert [lay["placement"] for lay in ordinary if lay["track_id"] == "picture"] == []
+    by_placement = {lay["placement"]: lay for lay in transition}
+    assert set(by_placement) == {"W/picture/arrival", "W/picture/interior"}
+    interior = by_placement["W/picture/interior"]
+    assert (interior["transition_id"], interior["handle_local"],
+            interior["in_placement_window"], interior["source_index"],
+            interior["weight"]) == ("arrive", "23", False, 94, "23/48")
+    arrival = by_placement["W/picture/arrival"]
+    assert (arrival["handle_local"], arrival["in_placement_window"],
+            arrival["source_index"]) == ("191", True, 191)
+
+    ordinary, transition = split(192)
+    assert [lay["placement"] for lay in ordinary if lay["track_id"] == "picture"] == []
+    by_placement = {lay["placement"]: lay for lay in transition}
+    assert set(by_placement) == {"W/picture/arrival", "W/picture/interior"}
+    arrival = by_placement["W/picture/arrival"]
+    assert (arrival["transition_id"], arrival["handle_local"],
+            arrival["in_placement_window"], arrival["source_index"],
+            arrival["weight"]) == ("arrive", "192", False, 192, "1/2")
+    interior = by_placement["W/picture/interior"]
+    assert (interior["handle_local"], interior["in_placement_window"],
+            interior["source_index"], interior["weight"]) == (
+        "24", True, 96, "1/2")
+    # No unlabelled layer at either frame sits outside its own window.
+    for frame in (191, 192):
+        ordinary, _transition = split(frame)
+        for lay in ordinary:
+            start, end = windows[lay["placement"]]
+            assert start <= frame < end, (frame, lay["placement"])
+
+
+def test_uf6_foreground_snow_draws_above_picture_and_reflection(plan):
+    # UF-6 (disclosed in docs/COMPATIBILITY.md): the foreground snow
+    # track covers the whole film above picture and reflection, so a
+    # composite render occludes the interior and glass layers.  The
+    # 2x interior mapping is verified through compose/resolve (see
+    # test_nested_shot_maps_film_time_through_speed_and_a_body_gap),
+    # not through rendered pixels.
+    for frame in (192, 263, 479):
+        picture_layers_here = layers(plan, frame)
+        assert picture_layers_here[-1] == ("foreground", "W/foreground/snow")
+        assert picture_layers_here.index(("foreground", "W/foreground/snow")) > \
+            picture_layers_here.index(("picture", "W/picture/interior"))
+
+
 # -- diagnostics ---------------------------------------------------------
 
 def _fault(diagnostic):

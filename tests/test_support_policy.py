@@ -11,17 +11,20 @@ Section 11.2 catalogue in ``spec/contract.md``.
 
 import ast
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from open_timeline import compose, corpus, edit, identity, producers  # noqa: E402
+from open_timeline import compose, corpus, edit, identity, otio_profile, producers, text  # noqa: E402
 
 COMPAT = ROOT / "docs" / "COMPATIBILITY.md"
 VERSIONING = ROOT / "docs" / "VERSIONING.md"
 RELEASE = ROOT / "docs" / "RELEASE-CHECKLIST.md"
+CLARIFICATIONS = ROOT / "docs" / "CLARIFICATIONS.md"
+POLICY_DOCS = (COMPAT, VERSIONING, RELEASE, CLARIFICATIONS)
 SPEC = ROOT / "spec" / "contract.md"
 LICENSE = ROOT / "LICENSE.md"
 WORKFLOW = ROOT / ".github" / "workflows" / "focused-proof.yml"
@@ -134,7 +137,7 @@ def test_module_inventory_matches_directory():
 
 
 def test_every_cited_path_exists():
-    for path in (COMPAT, VERSIONING, RELEASE):
+    for path in POLICY_DOCS:
         for token in BACKTICK_PATH.findall(read(path)):
             if PATH_WITH_EXT.match(token) and "/" in token \
                     and "*" not in token:
@@ -194,6 +197,7 @@ def test_minimum_reader_and_known_limitations_present():
         "a §12.3 addendum for `windows`",
         "compose validation reports in object order rather than §7 stage order",
         "teimlein.compose is an implementation extension, not a v0 wire claim",
+        "UF-6 (approved limitation, disclosed)",
     ]
     for marker in markers:
         assert marker in limitations, marker
@@ -233,3 +237,80 @@ def test_platform_evidence_matches_workflow_and_code():
             for name in names:
                 assert name in stdlib or name == "open_timeline", \
                     f"{module_path.name} imports non-stdlib {name}"
+
+
+def _subcommand_choices(parser):
+    for action in parser._actions:
+        if getattr(action, "choices", None) and \
+                isinstance(action.choices, dict):
+            return set(action.choices)
+    return set()
+
+
+def test_documented_cli_subcommands_exist():
+    documented = set()
+    for path in POLICY_DOCS:
+        documented.update(re.findall(
+            r"open_timeline\.([a-z_]+)\s+"
+            r"(write|check|read|export-flattened|validate|format|batch)\b",
+            read(path)))
+    # The OTIO profile CLI (UF-1) is documented in both policy docs.
+    assert {("otio_profile", sub) for sub in
+            ("write", "check", "read", "export-flattened")} <= documented
+    # Code-derived parser choices for the subcommand modules.
+    parsers = {"text": text._build_parser(),
+               "otio_profile": otio_profile._build_parser()}
+    assert _subcommand_choices(parsers["text"]) == {"validate", "format"}
+    assert _subcommand_choices(parsers["otio_profile"]) == {
+        "write", "check", "read", "export-flattened"}
+    for module, subcommand in sorted(documented):
+        if module in parsers:
+            assert subcommand in _subcommand_choices(parsers[module]), \
+                (module, subcommand)
+        proc = subprocess.run(
+            [sys.executable, "-m", f"open_timeline.{module}",
+             subcommand, "--help"],
+            cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+        assert proc.returncode == 0, (module, subcommand, proc.stderr)
+
+
+def test_documented_diagnostic_codes_are_catalogued():
+    codes = spec_codes()
+    mentioned = set()
+    for path in POLICY_DOCS:
+        mentioned.update(re.findall(
+            r"`([A-Z]+(?:_[A-Z]+)+)`", read(path)))
+    # Python constant names cited in the docs are not diagnostic codes.
+    constants = set()
+    for module_path in (ROOT / "open_timeline").glob("*.py"):
+        for node in ast.parse(module_path.read_text(encoding="utf-8")).body:
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and target.id.isupper():
+                        constants.add(target.id)
+    mentioned -= constants
+    assert {"INVALID_SCHEMA", "PRESERVATION_REQUIRED",
+            "UNSUPPORTED_PRODUCER"} <= mentioned
+    assert mentioned <= codes, sorted(mentioned - codes)
+
+
+def test_ocd11b_doc_dispositions():
+    compat = read(COMPAT)
+    # CC0 row follows LICENSE.md wording; interim authority is limited
+    # to the one delegated branch in every policy doc.
+    licences = section(compat, "## Licences")
+    assert "synthetic fixtures and synthetic sample media" in licences
+    limit = "limited to `release/18/plan-129` per `GOVERNANCE.md`"
+    for path in (COMPAT, VERSIONING, RELEASE):
+        assert limit in read(path), path.name
+    # A Node-absent skip is not a pass.
+    assert 'A Node-absent skip is "not a pass"' in read(RELEASE)
+    # Open item (f): the borrowed codes live in render and adapters.
+    for path in (COMPAT, RELEASE):
+        gate = section(read(path), "## Known limitations")
+        start = gate.index("- (f) borrowed")
+        end = gate.index("\n- (", start + 1)
+        borrowed = gate[start:end]
+        assert "open_timeline/producers.py" not in borrowed
+        assert "open_timeline/render.py" in borrowed
+        assert "open_timeline/adapters.py" in borrowed

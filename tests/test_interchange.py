@@ -10,6 +10,7 @@ hosted CI (pytest only) skips it via ``importorskip``.
 
 import copy
 import json
+import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -625,6 +626,136 @@ def test_inputs_are_never_mutated():
     op.readable_cut(profile)
     op.dumps_profile(profile)
     assert profile == profile_before
+
+
+# ---------------------------------------------------------------------------
+# UF-1 CLI, item A foreign metadata, item B pinned Winter, item C matrix cells
+
+
+def _otio_cli(*argv):
+    return subprocess.run(
+        [sys.executable, "-m", "open_timeline.otio_profile", *argv],
+        cwd=ROOT, capture_output=True, text=True, encoding="utf-8")
+
+
+def test_uf1_otio_profile_cli_write_check_read_export_flattened(tmp_path):
+    winter_otio = (EXAMPLES / "winter.otio").read_text(encoding="utf-8")
+    proc = _otio_cli("write", str(WINTER))
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == winter_otio
+    out = tmp_path / "winter.otio"
+    proc = _otio_cli("write", str(WINTER), "-o", str(out))
+    assert proc.returncode == 0 and proc.stdout == ""
+    assert out.read_text(encoding="utf-8") == winter_otio
+
+    proc = _otio_cli("check", str(EXAMPLES / "winter.otio"))
+    assert (proc.returncode, proc.stdout.strip()) == (0, "valid")
+    proc = _otio_cli("check", str(EXAMPLES / "cafe-flattened.otio"))
+    assert proc.returncode == 1
+    assert {d["code"] for d in json.loads(proc.stderr)} == {"INVALID_SCHEMA"}
+
+    proc = _otio_cli("read", str(EXAMPLES / "winter.otio"))
+    assert proc.returncode == 0
+    assert json.loads(proc.stdout) == load(WINTER)
+    view_out = tmp_path / "winter.json"
+    proc = _otio_cli("read", str(EXAMPLES / "winter.otio"), "-o",
+                     str(view_out))
+    assert proc.returncode == 0
+    assert json.loads(view_out.read_text(encoding="utf-8")) == load(WINTER)
+
+    flat_out = tmp_path / "cafe-flat.otio"
+    proc = _otio_cli("export-flattened", str(TINY), "-o", str(flat_out))
+    assert proc.returncode == 0
+    flat = json.loads(flat_out.read_text(encoding="utf-8"))
+    no_metadata_p(flat)
+    assert op.check_profile(flat) != []
+
+    proc = _otio_cli("check", str(tmp_path / "missing.otio"))
+    assert proc.returncode == 2
+    assert json.loads(proc.stderr)[0]["code"] == "INVALID_SCHEMA"
+    proc = _otio_cli()
+    assert proc.returncode == 2 and proc.stdout == ""
+
+    bad = tmp_path / "bad.json"
+    doc = load(TINY)
+    doc["schema_version"] = 9
+    bad.write_text(json.dumps(doc), encoding="utf-8")
+    refused_out = tmp_path / "bad.otio"
+    proc = _otio_cli("write", str(bad), "-o", str(refused_out))
+    assert proc.returncode == 1
+    assert not refused_out.exists()
+
+
+def test_item_a_foreign_native_metadata_on_clip_is_refused():
+    profile = op.write_profile(load(CAFE_BASIS))
+    clip = clip_of(track_named(profile, "picture"), 0)
+    clip["metadata"]["resolve"] = {"source": "foreign"}
+    diags = op.check_profile(profile)
+    assert [(d["stage"], d["code"]) for d in diags] == [
+        ("operation", "PRESERVATION_REQUIRED")]
+    assert diags[0]["path"].endswith("/metadata/resolve")
+    with pytest.raises(op.ProfileError) as caught:
+        op.read_profile(profile)
+    assert caught.value.code == "PRESERVATION_REQUIRED"
+    assert op.readable_cut(profile)["editable"] is False
+
+
+def test_item_b_winter_pinned_fixture_stripped_pin_refused():
+    pinned = load(EXAMPLES / "winter-pinned.json")
+    interior = pinned["film"]["tracks"][1]["items"][1]
+    assert interior["item_id"] == "interior"
+    assert interior["pins"] == [{
+        "family": "picture", "definition": "cafe", "revision": 7,
+        "member": "cafe-v7",
+        "digest": "sha256:6a6d6a69faa84ad21c9f750d8ead745ffddbfc868beff7b13d1707726553c18c",
+    }]
+    profile = load(EXAMPLES / "winter-pinned.otio")
+    assert op.check_profile(profile) == []
+    assert op.read_profile(profile) == pinned
+    clip = clip_of(track_named(profile, "picture"), 1)
+    assert clip["metadata"]["p"]["pins"] == interior["pins"]
+    stripped = copy.deepcopy(profile)
+    clip_of(track_named(stripped, "picture"), 1)["metadata"] = {}
+    diags = op.check_profile(stripped)
+    assert [d["code"] for d in diags] == ["INVALID_SCHEMA"]
+    assert diags[0]["path"] == "children[0]/tracks/children[1]/children[1]"
+    assert diags[0]["actual"] == "metadata.p absent"
+    with pytest.raises(op.ProfileError):
+        op.read_profile(stripped)
+
+
+def test_item_c_matrix_cells_flattened_handles_and_non_frame_exact_gaps():
+    winter_flat = _classes(op.loss_report(load(WINTER), flattened=True))
+    # Flattened item-order stays exact on every track.
+    assert winter_flat[("film/tracks[0]/items", "item-order")] == "exact"
+    assert winter_flat[("film/tracks[1]/items", "item-order")] == "exact"
+    assert winter_flat[("film/tracks[5]/items", "item-order")] == "exact"
+    # Flattened frame-exact gap durations stay exact.
+    assert winter_flat[("film/tracks[2]/items[0]/duration",
+                         "gap-duration")] == "exact"
+    assert winter_flat[("definitions[4]/body/items[1]/duration",
+                         "gap-duration")] == "exact"
+    # Handles row: requires-convention in the profile, export-only flattened.
+    winter = _classes(op.loss_report(load(WINTER)))
+    assert winter[("film/tracks[1]/items[1]", "handles")] == \
+        "requires-convention"
+    assert winter_flat[("film/tracks[1]/items[1]", "handles")] == "export-only"
+    cafe = _classes(op.loss_report(load(CAFE_BASIS)))
+    assert cafe[("film/tracks[0]/items[0]", "handles")] == "requires-convention"
+
+    # Non-frame-exact authored gap (1/3 frame): requires-convention in
+    # the profile and export-only when flattened, never exact.
+    doc = load(SPEED_VIEW)
+    items = doc["film"]["tracks"][0]["items"]
+    items[0]["duration"] = {"num": "287", "den": "3", "unit": "frames"}
+    items.insert(0, {"item_id": "lead", "kind": "gap",
+                     "duration": {"num": "1", "den": "3", "unit": "frames"}})
+    assert op.read_profile(op.write_profile(doc)) == doc
+    gap_path = "film/tracks[0]/items[0]/duration"
+    assert _classes(op.loss_report(doc))[(gap_path, "gap-duration")] == \
+        "requires-convention"
+    assert _classes(op.loss_report(doc, flattened=True))[
+        (gap_path, "gap-duration")] == "export-only"
 
 
 # ---------------------------------------------------------------------------

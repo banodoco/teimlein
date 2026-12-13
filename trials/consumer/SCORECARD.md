@@ -98,11 +98,28 @@ python3 -m pytest -q tests/test_consumer_trial.py
   "288": 0,
   "479": 191
  },
- "compose_extra_layers_uf7": [
+ "compose_unlabelled_extras_uf7": [],
+ "compose_transition_contributors_uf7": [
+  {
+   "frame": 191,
+   "placement": "W/picture/arrival",
+   "role": "transition_contributor",
+   "transition_id": "arrive",
+   "handle_local": "191",
+   "in_placement_window": true,
+   "source_index": 191,
+   "window": [
+    0,
+    192
+   ]
+  },
   {
    "frame": 191,
    "placement": "W/picture/interior",
-   "local": "23",
+   "role": "transition_contributor",
+   "transition_id": "arrive",
+   "handle_local": "23",
+   "in_placement_window": false,
    "source_index": 94,
    "window": [
     192,
@@ -112,11 +129,27 @@ python3 -m pytest -q tests/test_consumer_trial.py
   {
    "frame": 192,
    "placement": "W/picture/arrival",
-   "local": "192",
+   "role": "transition_contributor",
+   "transition_id": "arrive",
+   "handle_local": "192",
+   "in_placement_window": false,
    "source_index": 192,
    "window": [
     0,
     192
+   ]
+  },
+  {
+   "frame": 192,
+   "placement": "W/picture/interior",
+   "role": "transition_contributor",
+   "transition_id": "arrive",
+   "handle_local": "24",
+   "in_placement_window": true,
+   "source_index": 96,
+   "window": [
+    192,
+    480
    ]
   }
  ]
@@ -234,6 +267,20 @@ python3 -m pytest -q tests/test_consumer_trial.py
   "mismatches": [],
   "audio_samples_per_channel": 288000
  },
+ "cafe_renderable_example": {
+  "frames_checked": 144,
+  "mismatches": [],
+  "frame_0": [
+   25,
+   0,
+   0
+  ],
+  "frame_131": [
+   84,
+   0,
+   0
+  ]
+ },
  "cafe_trimmed": {
   "range": "120..144",
   "frames_checked": 24,
@@ -275,6 +322,12 @@ python3 -m pytest -q tests/test_consumer_trial.py
    "bus-a": 5,
    "world": 6
   },
+  "renderer_loss_notices": [
+   "loss: film/extensions/teimlein.compose teimlein.compose ignored by renderer (fields: effects, transitions); ignored by the reference renderer; extension values are not interpreted (Section 10.2)",
+   "loss: film/tracks[2]/items[1]/extensions/teimlein.compose teimlein.compose ignored by renderer (fields: opacity, transform); ignored by the reference renderer; extension values are not interpreted (Section 10.2)",
+   "loss: film/tracks[3]/items[0]/extensions/teimlein.compose teimlein.compose ignored by renderer (fields: opacity); ignored by the reference renderer; extension values are not interpreted (Section 10.2)",
+   "loss: film/tracks[4]/items[1]/extensions/teimlein.compose teimlein.compose ignored by renderer (fields: opacity); ignored by the reference renderer; extension values are not interpreted (Section 10.2)"
+  ],
   "frame_65_winner": "W/titles/title",
   "frame_192_winner": "W/foreground/snow"
  }
@@ -288,7 +341,9 @@ python3 -m pytest -q tests/test_consumer_trial.py
 ```json
 {
  "byte_identical_to_checked_in_winter_otio": true,
- "otio_profile_module_no_args_exit": 0,
+ "otio_cli_write_exit": 0,
+ "otio_cli_check_exit": 0,
+ "otio_profile_module_no_args_exit": 2,
  "otio_profile_module_no_args_stdout": "",
  "stock_timeline_name": "W",
  "stock_track_order": [
@@ -341,10 +396,10 @@ python3 -m pytest -q tests/test_consumer_trial.py
  "python": "3.13.18",
  "node": "v22.23.5",
  "medians_ms": {
-  "python_inspect_ms": 63.1,
-  "python_batch_ms": 75.5,
-  "typescript_inspect_ms": 85.2,
-  "typescript_batch_ms": 99.5
+  "python_inspect_ms": 57.7,
+  "python_batch_ms": 71.3,
+  "typescript_inspect_ms": 87.3,
+  "typescript_batch_ms": 97.9
  },
  "parity": {
   "python_batch_changed_ids": [
@@ -431,33 +486,37 @@ is step 3 renderer behaviour, not a stock-reader fact.
   items named `gap/trailing`; derived-ness is metadata-only.
 - Defaults, selections, pins, digests, notes, effects,
   status presence and extension data are metadata-only.
-- Winter as-is rendering refuses (UF-2); the
+- Winter as-is rendering still refuses on its JSON
+  plate descriptors; the checked-in renderable example
+  supplies real bytes instead (UF-2, fixed). The
   `teimlein.compose` grade/dissolve/opacity facts do not
-  reach rendered pixels (UF-3).
+  reach rendered pixels, and the renderer now reports
+  them as loss notices instead of dropping them
+  silently (UF-3, fixed).
 
 ## Benchmark (step 6, medians)
 
 - Runs per measurement: 7
 - Python: 3.13.18; Node: v22.23.5
-- python_inspect_ms: 63.1 ms
-- python_batch_ms: 75.5 ms
-- typescript_inspect_ms: 85.2 ms
-- typescript_batch_ms: 99.5 ms
+- python_inspect_ms: 57.7 ms
+- python_batch_ms: 71.3 ms
+- typescript_inspect_ms: 87.3 ms
+- typescript_batch_ms: 97.9 ms
 - The pytest benchmark test emits these medians with
   `capsys.disabled()` under the `OCD11-BENCH` marker,
   so they reach the hosted CI log even without `-s`.
-Hosted (different environment): GitHub-hosted ubuntu-24.04, Python 3.12.16, Node v22.23.5, [run 49061950064](https://github.com/banodoco/teimlein/actions/runs/49061950064/job/150915368245) on `15a63aff`, medians of 7 runs: Python inspect 75.4 ms, Python batch 112.3 ms, TypeScript inspect 103.7 ms, TypeScript batch 142.5 ms (recorded by the orchestrator from the `OCD11-BENCH` log line). The ordering matches the local run; absolute times are about 1.4x higher on the hosted runner.
+- Hosted (different environment): GitHub-hosted ubuntu-24.04, Python 3.12.16, Node v22.23.5, [run 49061950064](https://github.com/banodoco/teimlein/actions/runs/49061950064/job/150915368245) on `15a63aff`, medians of 7 runs: Python inspect 75.4 ms, Python batch 112.3 ms, TypeScript inspect 103.7 ms, TypeScript batch 142.5 ms (recorded by the orchestrator from the `OCD11-BENCH` log line).
 
-## Unresolved findings (8)
+## Findings disposition (8)
 
-- **UF-1**: No CLI exists for the OTIO profile writer/reader. `python3 -m open_timeline.otio_profile` takes no arguments and exits 0 silently; writing `winter.otio` requires calling `open_timeline.otio_profile.write_profile`/`dumps_profile` from Python (as tests and the portable-edit demo do). A user following only the documented CLI shapes (contract Section 14) cannot produce or check a profile document.
-- **UF-2**: Checked-in Winter and Cafe media are not renderable bytes. Winter media are JSON plate descriptors and its render dies with `INVALID_MEDIA: picture member is not binary PPM (P6)`; Cafe locators name absent `.mov` files. Rendering either example requires synthesizing PPM/WAV media and rewriting every locator and digest, a format documented only in the render module docstring, not in spec/docs.
-- **UF-3**: The reference renderer silently ignores the `teimlein.compose` extension facts on Winter (track grade, dissolve transition, and the compose plan's per-layer opacity/position). Rendered frames are a hard topmost overwrite with no loss warning on stderr or stdout. A v0 reader must not interpret extension values (Section 10.2), so this is consistent for the profile subset, but a user rendering Winter gets different pictures from the compose plan with no signal that facts were dropped.
-- **UF-4**: The required-producer recognition shape is not named in `spec/contract.md`. Sections 9-10 say producer requirements are declarative extension data and an unadmittable claim is `UNSUPPORTED_PRODUCER`, but only code/tests define the exact `vendor.producer` key with boolean `required: true`. An independent reader cannot derive from the spec alone whether `vendor.extra: {required: true}` (inert in the reference) or `vendor.producer: {required: 1}` (also inert) must refuse a render.
-- **UF-5**: Per-result `windows` on batch results is provisional and absent from the exact Section 12.3 response shape (known limitation (j) in docs/COMPATIBILITY.md). A spec-only reader must treat it as additive and still check scoped `changed_ids`.
-- **UF-6**: Winter's `foreground` snow track covers the full film above the `picture` and `reflection` tracks, so in a composite render the nested 2x `interior` shot and the `glass` reflection are never visible. Pixel comparison therefore cannot verify the interior 2x mapping; this trial verifies it through compose/resolve instead. Whether the example intends total occlusion is unclear from the docs.
-- **UF-7**: `open_timeline.compose --at` layer listing diverges from the half-open contributor semantics of Sections 3.2/6.1 (which `inspect --at` and the renderer follow): it lists `arrival` at its end-boundary frame 192 with local time 192, and lists `interior` at frame 191 (source 94) before its window starts, inside the dissolve transition handles. A spec-only reader predicts neither layer. Inside the body gap (frames 264-287) both tools agree the placement carries no media.
-- **UF-8**: The edit CLI emits `changed_ids` sorted lexicographically including the derived trailing gap, while `windows` lists only uses whose film range changed, in placement order. The contract (Section 12.3) names scoped IDs but fixes neither order, so a consumer must compare as sets and must not expect a window entry for a derived gap.
+- **UF-1** (fixed): OTIO profile CLI added: `open_timeline.otio_profile write|check|read|export-flattened` with exit 0/1/2 (docs/COMPATIBILITY.md CLI row, docs/CLARIFICATIONS.md Section 5). Step 4 now writes winter.otio through the CLI, byte-identical to the checked-in example.
+- **UF-2** (fixed): Renderable media added at examples/renderable/: cafe.json members point at real binary PPM sequences and a PCM WAV with correct sha256 digests, generated deterministically by generate_media.py (corpus unchanged). Step 3 renders the checked-in example.
+- **UF-3** (fixed): The reference renderer reports teimlein.compose facts in the rendered range as loss notices (loss_notices on the summary, stderr lines from the CLI) without interpreting them or failing the render. Step 3 records the Winter notices; Cafe controls report none.
+- **UF-4** (fixed): docs/CLARIFICATIONS.md Section 1 states the exact required shape (vendor.producer object with boolean required: true) and what is inert, citing open_timeline/producers.py behaviour.
+- **UF-5** (fixed): docs/CLARIFICATIONS.md Section 2 specifies the additive per-result windows field (shape and semantics) as the Section 12.3 addendum for open item (j).
+- **UF-6** (disclosed): Approved limitation recorded in docs/COMPATIBILITY.md Known limitations (UF-6) and the release gate: Winter foreground snow occludes the 2x interior and glass reflection in a composite render; the 2x mapping is verified via compose and resolve (step 1 probes), not rendered pixels.
+- **UF-7** (fixed): compose --at follows half-open contributor semantics for ordinary layers; dissolve inputs inside the transition region are labelled transition contributors with handle-local time and in_placement_window. Step 1 records zero unlabelled extras and the labelled contributors at frames 191/192.
+- **UF-8** (fixed): docs/CLARIFICATIONS.md Section 3 states changed_ids is a set (emitted sorted lexicographically, including derived gaps) while windows lists uses only, in placement order.
 
-Findings feed OCD-11b. No reference code was changed by
-this trial.
+All findings are dispositioned by OCD-11b above. No
+reference code was changed by this trial itself.

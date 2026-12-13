@@ -26,6 +26,14 @@ silence, audio contributions are summed (then clipped to int16), and a
 requested range -- a missing or stale member, an unresolved placement,
 an unsupported effect or producer claim, a managed locator, or media
 outside the document root -- refuses the render before output.
+
+Extension facts under ``teimlein.compose`` are never interpreted by
+this renderer (Section 10.2).  When the rendered range contains such
+facts, the render still succeeds but carries a loss notice instead of
+dropping them silently: ``render_document`` returns them under
+``loss_notices`` as Section 10.3-style entries (``path``, ``feature``,
+``class``) naming the envelope fields present, and the CLI prints one
+notice per ignored envelope to stderr.
 """
 
 from __future__ import annotations
@@ -408,12 +416,47 @@ def render_document(document_path, out_dir, frame_range=None):
     audio_mix = [0] * max(0, (sample_end - sample_start) * 2)
     _check_producer_claims([raw, raw.get("film", {})], "document")
 
-    for raw_track, track in zip(raw["film"]["tracks"], document.film.tracks):
+    # Loss notices for teimlein.compose facts in the rendered range.
+    # Presence (and envelope field names) only: values are never
+    # interpreted, so rendering is unchanged (Section 10.2).
+    loss_notices = []
+    _loss_seen = set()
+
+    def _note_compose(path, owner):
+        if path in _loss_seen or not isinstance(owner, dict):
+            return
+        extensions = owner.get("extensions")
+        if not isinstance(extensions, dict) \
+                or "teimlein.compose" not in extensions:
+            return
+        _loss_seen.add(path)
+        value = extensions["teimlein.compose"]
+        fields = sorted(value) if isinstance(value, dict) else []
+        loss_notices.append({
+            "path": path,
+            "feature": "teimlein.compose",
+            "class": "export-only",
+            "fields": fields,
+            "note": "ignored by the reference renderer; extension "
+                    "values are not interpreted (Section 10.2)",
+        })
+
+    _note_compose("film/extensions/teimlein.compose", raw.get("film", {}))
+
+    for track_index, (raw_track, track) in enumerate(
+            zip(raw["film"]["tracks"], document.film.tracks)):
         family = track.family
         placements = _wrap_clock_errors(
             lambda rt=raw_track: clock.track(rt, film_duration))
         request_lo, request_hi = (start, end) if family == "picture" \
             else (sample_start, sample_end)
+        if any(placement.kind == "use" and placement.status == "output"
+               and placement.parent.boundaries()[0] < request_hi
+               and request_lo < placement.parent.boundaries()[1]
+               for placement in placements):
+            _note_compose(
+                f"film/tracks[{track_index}]/extensions/teimlein.compose",
+                raw_track)
         for placement in placements:
             if placement.kind != "use" or placement.status != "output":
                 continue
@@ -444,9 +487,17 @@ def render_document(document_path, out_dir, frame_range=None):
             composition = _wrap_clock_errors(
                 lambda p=placement, rd=raw_definition, ew=extent_wire:
                 clock.compose(p, rd["body"], ew))
-            raw_use = next(
-                (item for item in raw_track["items"]
-                 if item["item_id"] == placement.item_id), None)
+            raw_use = raw_use_index = None
+            for item_index, item in enumerate(raw_track["items"]):
+                if item["item_id"] == placement.item_id:
+                    raw_use, raw_use_index = item, item_index
+                    break
+            _note_compose(
+                f"film/tracks[{track_index}]/items[{raw_use_index}]"
+                "/extensions/teimlein.compose", raw_use)
+            _note_compose(
+                f"definitions/{resolution.definition}@{resolution.revision}"
+                "/extensions/teimlein.compose", raw_definition)
             _check_producer_claims(
                 [raw_track, raw_use, raw_definition], path_name)
             use_gain = _gain(identity_placement.use.effects, family, path_name)
@@ -455,6 +506,8 @@ def render_document(document_path, out_dir, frame_range=None):
                      if item.kind == "clip"}
             raw_clips = {item["item_id"]: item
                          for item in raw_definition["body"]["items"]}
+            raw_clip_index = {item["item_id"]: index for index, item
+                              in enumerate(raw_definition["body"]["items"])}
             for segment in composition.segments:
                 if not segment.output:
                     continue
@@ -463,6 +516,12 @@ def render_document(document_path, out_dir, frame_range=None):
                 inter_hi = min(seg_hi, request_hi)
                 if inter_hi <= inter_lo:
                     continue
+                _note_compose(
+                    f"definitions/{resolution.definition}@"
+                    f"{resolution.revision}/body/items"
+                    f"[{raw_clip_index.get(segment.clip_id)}]"
+                    "/extensions/teimlein.compose",
+                    raw_clips.get(segment.clip_id))
                 _check_producer_claims(
                     [raw_clips.get(segment.clip_id)],
                     f"{path_name}/{segment.clip_id}")
@@ -526,6 +585,8 @@ def render_document(document_path, out_dir, frame_range=None):
         "height": height,
         "sample_rate": clock.sample_rate,
         "samples_per_channel": sample_end - sample_start,
+        "loss_notices": loss_notices,
+        "loss_report": list(loss_notices),
     }
 
 
@@ -543,13 +604,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         frame_range = parse_range(args.range) if args.range is not None else None
-        render_document(args.path, args.out, frame_range)
+        summary = render_document(args.path, args.out, frame_range)
     except RenderError as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except OSError as exc:
         print(f"INVALID_SCHEMA: {exc}", file=sys.stderr)
         return 1
+    for notice in summary.get("loss_notices", []):
+        fields = ", ".join(notice.get("fields") or []) or "none"
+        print(f"loss: {notice['path']} {notice['feature']} ignored by "
+              f"renderer (fields: {fields}); {notice['note']}",
+              file=sys.stderr)
     return 0
 
 
