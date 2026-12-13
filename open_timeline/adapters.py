@@ -37,9 +37,10 @@ directory a fresh staging directory, no network use by construction
 (adapters pass no network configuration and the example producers use
 none; this is not an operating-system sandbox, so admission remains a
 deliberate trust decision). The producer starts in its own session
-(``start_new_session=True``); on timeout or on exceeding the output
-byte bound the whole process group is killed (``os.killpg``), so a
-grandchild the producer spawned does not survive. Stdout and stderr
+(``start_new_session=True``); on timeout, on exceeding the output
+byte bound, and after a normal exit of the direct child the whole
+process group is killed (``os.killpg``), so a grandchild the producer
+spawned does not survive a successful run. Stdout and stderr
 are streamed in bounded chunks and counted against
 ``_MAX_OUTPUT_BYTES`` as they arrive: bytes beyond the bound are
 discarded, never buffered, and the run fails as oversized instead of
@@ -85,11 +86,17 @@ Decisions
   keyword-only ``root`` and ``sha256``; a mapping entry may instead
   be ``{"path": ..., "root": ..., "sha256": ...}`` (``digest``
   accepted as an alias for ``sha256``).
-- Timeout and overflow kill the whole process group, not only the
-  producer process. A producer that exits while a group grandchild
-  still holds its stdout pipe therefore reports the timeout, because
-  the response stream never ended within the bound. The digest is
-  verified on the admitted path immediately before launch; this is
+- Timeout, overflow, and a normal exit kill the whole process
+  group, not only the producer process. A producer that exits while
+  a group grandchild still holds its stdout pipe therefore reports
+  the timeout, because the response stream never ended within the
+  bound. For a pinned entry the digest is verified on the admitted
+  path (fail fast), then the admitted file is copied into a private
+  temporary directory (mode ``0o700``, file ``0o500``), the copy is
+  hashed and verified against the pin, and the copy is executed:
+  swapping the original after staging cannot change what runs, and
+  swapping it between the first check and staging is refused. A
+  pinned producer therefore runs as a single staged file. This is
   a pin check, not a sandbox, and a deliberate-swap race by a writer
   already trusted with the admitted tree remains admitted trust.
 """
@@ -365,6 +372,38 @@ def _verify_pin(resolved, pinned):
     if actual != pinned:
         _fail("EXECUTION_DENIED", "admission", f"sha256:{pinned}",
               f"sha256:{actual}", "admit explicitly or do not invoke")
+
+
+def _stage_verified_copy(resolved, pinned):
+    """Copy ``resolved`` into a private directory and verify the copy.
+
+    Returns ``(temporary_directory, staged_path)``; the caller owns
+    cleanup of the directory. The directory is mode ``0o700`` and
+    the copy ``0o500``, and the pin is checked against the copy, so
+    swapping the original after staging cannot change the bytes
+    that launch. This is the seam between verification and launch.
+    """
+    staged_dir = tempfile.TemporaryDirectory(
+        prefix="producer-adapter-verified-")
+    try:
+        os.chmod(staged_dir.name, 0o700)
+        staged = Path(staged_dir.name) / resolved.name
+        with open(resolved, "rb") as source:
+            handle = os.open(staged,
+                             os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(handle, "wb") as target:
+                shutil.copyfileobj(source, target, 1024 * 1024)
+        os.chmod(staged, 0o500)
+        _verify_pin(staged, pinned)
+    except AdapterError:
+        staged_dir.cleanup()
+        raise
+    except OSError:
+        staged_dir.cleanup()
+        _fail("MISSING_MEDIA", "admission",
+              "an existing producer implementation file", resolved.name,
+              "retarget to an existing placement")
+    return staged_dir, staged
 
 
 def _find_use(document, placement):
@@ -785,8 +824,10 @@ def _run_bounded(command, request_bytes, env, staging, timeout):
     Returns ``(returncode, stdout_bytes, overflow, timed_out)`` where
     ``overflow`` names the stream ("stdout" or "stderr") that first
     exceeded ``_MAX_OUTPUT_BYTES``. Bytes past the bound are counted
-    and discarded, never buffered. On timeout or overflow the whole
-    process group is killed, so grandchildren do not survive.
+    and discarded, never buffered. On timeout, on overflow, and
+    after a normal exit of the direct child the whole process group
+    is killed (SIGKILL, tolerating an already-empty group), so a
+    detached grandchild does not outlive a successful run.
     """
     proc = subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -849,6 +890,11 @@ def _run_bounded(command, request_bytes, env, staging, timeout):
             _kill_group(proc)
             break
         time.sleep(0.01)
+    # Killed on every exit path, a normal exit included, before
+    # wait() reaps the leader: its pgid therefore cannot be recycled
+    # here, and an already-empty group (ESRCH) is tolerated inside
+    # _kill_group. The direct child's exit status is unaffected.
+    _kill_group(proc)
     try:
         returncode = proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
@@ -918,7 +964,8 @@ def execute_producer(document, placement, admission=None, output_dir=None,
         _fail("MISSING_MEDIA", "admission",
               "an existing producer implementation file", resolved.name,
               "retarget to an existing placement")
-    _verify_pin(resolved, admission.sha256_for(producer_id))
+    pinned = admission.sha256_for(producer_id)
+    _verify_pin(resolved, pinned)
     suffix = resolved.suffix.lower()
     if suffix == ".py":
         interpreter = "python3"
@@ -1036,7 +1083,14 @@ def execute_producer(document, placement, admission=None, output_dir=None,
               "finite JSON control values", sorted(overrides, key=str),
               "fix the named field")
     env = {"PATH": os.environ.get("PATH", "")}
-    command = [executable, str(resolved)]
+    # A pinned entry executes the verified staged copy, never the
+    # admitted path re-resolved after hashing; staging re-verifies
+    # the copy, so a swap since the check above is refused here.
+    staged_dir = None
+    exec_path = resolved
+    if pinned is not None:
+        staged_dir, exec_path = _stage_verified_copy(resolved, pinned)
+    command = [executable, str(exec_path)]
     try:
         with tempfile.TemporaryDirectory(prefix="producer-adapter-") as staging:
             returncode, stdout_bytes, overflow, timed_out = _run_bounded(
@@ -1045,6 +1099,9 @@ def execute_producer(document, placement, admission=None, output_dir=None,
         _fail("MISSING_MEDIA", "admission",
               f"a runnable {interpreter} executable", resolved.name,
               "retarget to an existing placement")
+    finally:
+        if staged_dir is not None:
+            staged_dir.cleanup()
     if timed_out:
         _fail("INVALID_RANGE", "request/timeout",
               "a producer finishing within the timeout", timeout,

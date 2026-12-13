@@ -234,12 +234,16 @@ These are open items. A release or freeze claim must not be made while
 an item that blocks it is open; `docs/RELEASE-CHECKLIST.md` carries the
 same list as its gate. Sources name the code that exhibits the limit.
 
-- (a) adapter pin swap between hash and exec — run the verified copy
+- (a) adapter pin swap between hash and exec — fixed in R1.5
   (`open_timeline/adapters.py`: `_verify_pin` hashes the admitted path,
-  then the command launches that path again).
-- (b) a detached grandchild survives a successful run — kill the group after a normal exit
+  then the command launches that path again). A pinned producer now
+  runs a verified staged copy from a private temporary directory, so
+  swapping the original after hashing cannot change what runs.
+- (b) a detached grandchild survives a successful run — fixed in R1.5
   (`open_timeline/adapters.py`: `_run_bounded` kills the process group
-  on timeout or overflow, not after a normal exit).
+  on timeout or overflow, not after a normal exit). The whole process
+  group is now also killed after a normal exit, so a detached
+  grandchild does not outlive a successful run.
 - (c) a relative admission root resolves against cwd
   (`open_timeline/adapters.py`: `_resolve_admitted` joins a relative
   root to `Path.cwd()`).
