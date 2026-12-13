@@ -564,13 +564,41 @@ def test_uf2_renderable_cafe_example_digests_render_and_regeneration():
                     pin.pop("digest", None)
     assert doc == basis
 
-    before = {path.relative_to(RENDERABLE): hashlib.sha256(path.read_bytes()).hexdigest()
-              for path in sorted(RENDERABLE.rglob("*")) if path.is_file()}
-    subprocess.run([sys.executable, str(RENDERABLE / "generate_media.py")],
-                   cwd=ROOT, check=True)
-    after = {path.relative_to(RENDERABLE): hashlib.sha256(path.read_bytes()).hexdigest()
-             for path in sorted(RENDERABLE.rglob("*")) if path.is_file()}
-    assert before == after
+    # Regeneration runs into a temporary directory and is compared
+    # byte for byte with the tracked files; the tracked tree itself
+    # is never rewritten by this test.
+    import importlib.util
+    import tempfile
+
+    def tracked_hashes():
+        return {path.relative_to(RENDERABLE):
+                hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in sorted(RENDERABLE.rglob("*"))
+                if path.is_file()
+                and "__pycache__" not in path.relative_to(RENDERABLE).parts
+                and path.suffix != ".pyc"}
+
+    before = tracked_hashes()
+    with tempfile.TemporaryDirectory() as tmp:
+        spec = importlib.util.spec_from_file_location(
+            "renderable_generate_media", RENDERABLE / "generate_media.py")
+        module = importlib.util.module_from_spec(spec)
+        previous = sys.dont_write_bytecode
+        sys.dont_write_bytecode = True
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.dont_write_bytecode = previous
+        out_dir = Path(tmp) / "renderable"
+        module.build(out_dir=out_dir)
+        generated = {path.relative_to(out_dir): path.read_bytes()
+                     for path in sorted(out_dir.rglob("*")) if path.is_file()}
+    assert set(generated) == {
+        Path("cafe.json"), Path("media/cafe-a.ppm"),
+        Path("media/cafe-b.ppm"), Path("media/score-s.wav")}
+    for rel, data in generated.items():
+        assert data == (RENDERABLE / rel).read_bytes(), rel
+    assert before == tracked_hashes()
 
 
 def test_uf2_renderable_cafe_example_renders(tmp_path):

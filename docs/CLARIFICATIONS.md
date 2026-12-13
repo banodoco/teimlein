@@ -119,13 +119,31 @@ fact are recorded per export; see `examples/interchange/MATRIX.md`.
 The profile module is usable end to end as
 `python3 -m open_timeline.otio_profile`:
 
-- `python3 -m open_timeline.otio_profile write VIEW.json [-o OUT.otio]`
+- `python3 -m open_timeline.otio_profile write VIEW.json [-o OUT.otio] [--overwrite]`
 - `python3 -m open_timeline.otio_profile check FILE.otio`
-- `python3 -m open_timeline.otio_profile read FILE.otio [-o VIEW.json]`
-- `python3 -m open_timeline.otio_profile export-flattened VIEW.json [-o OUT.otio]`
+- `python3 -m open_timeline.otio_profile read FILE.otio [-o VIEW.json] [--overwrite]`
+- `python3 -m open_timeline.otio_profile export-flattened VIEW.json [-o OUT.otio] [--overwrite]`
 
 Without `-o`, JSON text goes to stdout; `check` prints `valid` on
 success. Exit codes follow the other CLIs: `0` ok, `1` refused with
 Section 11 diagnostics as JSON on stderr and nothing written, `2`
-unreadable input or output path. A flattened export produced this
-way is never an editable document (Section 4 above).
+unreadable input or output path. An existing `-o` target is refused
+unchanged with `PRESERVATION_REQUIRED` (exit `1`) unless
+`--overwrite` is given, matching the render CLI's refusal to write
+over existing output. A flattened export produced this way is never
+an editable document (Section 4 above).
+
+## 6. Dissolve contributor label is advisory (UF-7)
+
+Compose evaluation in `open_timeline/compose.py` lists a dissolve
+input inside its transition region with the label
+`role` set to `transition_contributor`, together with
+`transition_id`, `handle_local` and `in_placement_window`. The
+`role` label is advisory only. A reader that ignores `role` still
+sees the outgoing placement at the cut frame: for the Winter
+dissolve, `arrival` (window [0, 192)) is listed at frame 192 with
+`handle_local` `192`, `in_placement_window` false and weight
+`1/2`, even though it is not an ordinary half-open contributor at
+that frame. Readers that need the window fact use
+`in_placement_window` and `handle_local`; ignoring `role` changes
+no placement, weight or source index.

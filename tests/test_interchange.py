@@ -700,6 +700,41 @@ def test_item_a_foreign_native_metadata_on_clip_is_refused():
     assert op.readable_cut(profile)["editable"] is False
 
 
+def test_foreign_native_metadata_on_gap_track_timeline_is_refused():
+    # Foreign metadata is refused on every profile node kind, not
+    # only on clips: Gap.1, Track.1 and Timeline.1 included (OCD-11c).
+    for label, mutate in (
+        ("gap", lambda p: clip_of(track_named(p, "reflection"), 0)
+         ["metadata"].update({"resolve": {"source": "foreign"}})),
+        ("track", lambda p: track_named(p, "picture")
+         ["metadata"].update({"resolve": {"source": "foreign"}})),
+        ("timeline", lambda p: p["children"][0]
+         ["metadata"].update({"resolve": {"source": "foreign"}})),
+    ):
+        profile = op.write_profile(load(WINTER))
+        mutate(profile)
+        diags = op.check_profile(profile)
+        assert [(d["stage"], d["code"]) for d in diags] == [
+            ("operation", "PRESERVATION_REQUIRED")], label
+        assert diags[0]["path"].endswith("/metadata/resolve"), label
+        with pytest.raises(op.ProfileError):
+            op.read_profile(profile)
+
+
+def test_otio_cli_output_exists_refused_unless_overwrite(tmp_path):
+    out = tmp_path / "winter.otio"
+    out.write_text("keep me", encoding="utf-8")
+    proc = _otio_cli("write", str(WINTER), "-o", str(out))
+    assert proc.returncode == 1
+    assert out.read_text(encoding="utf-8") == "keep me"
+    diags = json.loads(proc.stderr)
+    assert [d["code"] for d in diags] == ["PRESERVATION_REQUIRED"]
+    proc = _otio_cli("write", str(WINTER), "-o", str(out), "--overwrite")
+    assert proc.returncode == 0, proc.stderr
+    assert out.read_text(encoding="utf-8") == \
+        (EXAMPLES / "winter.otio").read_text(encoding="utf-8")
+
+
 def test_item_b_winter_pinned_fixture_stripped_pin_refused():
     pinned = load(EXAMPLES / "winter-pinned.json")
     interior = pinned["film"]["tracks"][1]["items"][1]

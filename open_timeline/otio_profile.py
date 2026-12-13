@@ -30,13 +30,17 @@ producer claims) never block a read and are reported separately,
 exactly as in ``open_timeline.text`` validation.
 
 Command line (``python3 -m open_timeline.otio_profile ...``):
-``write VIEW.json [-o OUT.otio]``, ``check FILE.otio``,
-``read FILE.otio [-o VIEW.json]`` and
-``export-flattened VIEW.json [-o OUT.otio]``.  Without ``-o`` the
-JSON text goes to stdout.  Exit codes: 0 ok, 1 refused (Section 11
-diagnostics as JSON on stderr, nothing written), 2 unreadable
-(missing or unreadable input or output path).  A refused import
-retains the original file byte for byte.
+``write VIEW.json [-o OUT.otio] [--overwrite]``, ``check FILE.otio``,
+``read FILE.otio [-o VIEW.json] [--overwrite]`` and
+``export-flattened VIEW.json [-o OUT.otio] [--overwrite]``.
+Without ``-o`` the JSON text goes to stdout.  An existing ``-o``
+target is refused before anything is written (exit 1,
+``PRESERVATION_REQUIRED``) unless ``--overwrite`` is given, matching
+the render CLI's refusal to write over existing output.  Exit
+codes: 0 ok, 1 refused (Section 11 diagnostics as JSON on stderr,
+nothing written), 2 unreadable (missing or unreadable input or
+output path).  A refused import retains the original file byte
+for byte.
 
 Decisions
 ---------
@@ -80,13 +84,15 @@ behaviour consistent with it.
    or across an internal body gap they differ from placed time and
    from the declared film duration. Its ``editable`` flag is the
    checker verdict on the same bytes.
-8. Foreign native metadata on a profile clip (any ``metadata`` key
-   other than ``p`` on a ``Clip.2``, for example
-   ``metadata.resolve``) is never silently dropped: the reader and
-   checker refuse it whole with ``PRESERVATION_REQUIRED``
-   (Section 10.2), because a rewrite through this profile cannot
-   carry it natively. Extra native fields outside ``metadata``
-   remain inert optional data (decision 2).
+8. Foreign native metadata on a profile node (any ``metadata`` key
+   other than ``p`` on a ``Clip.2``, ``Gap.1``, ``Track.1``,
+   ``Timeline.1``, ``Stack.1``, ``SerializableCollection.1`` or
+   ``ExternalReference.1``, for example ``metadata.resolve``) is
+   never silently dropped: the reader and checker refuse it whole
+   with ``PRESERVATION_REQUIRED`` (Section 10.2), because a rewrite
+   through this profile cannot carry it natively. Extra native
+   fields outside ``metadata`` remain inert optional data
+   (decision 2).
 """
 
 from __future__ import annotations
@@ -737,13 +743,19 @@ def _subset_diffs(expected, actual, path, out):
         out.append(_mismatch(path, expected, actual))
 
 
+_PROFILE_SCHEMAS = {
+    "Clip.2", "Gap.1", "Track.1", "Timeline.1", "Stack.1",
+    "SerializableCollection.1", "ExternalReference.1",
+}
+
+
 def _foreign_metadata_diags(profile):
-    """Refusals for foreign native metadata on profile clips (decision 8)."""
+    """Refusals for foreign native metadata on profile nodes (decision 8)."""
     diags = []
 
     def walk(node, path):
         if isinstance(node, dict):
-            if node.get("OTIO_SCHEMA") == "Clip.2":
+            if node.get("OTIO_SCHEMA") in _PROFILE_SCHEMAS:
                 metadata = node.get("metadata")
                 if isinstance(metadata, dict):
                     for key in sorted(set(metadata) - {"p"}):
@@ -751,7 +763,7 @@ def _foreign_metadata_diags(profile):
                             "operation", "PRESERVATION_REQUIRED",
                             f"{path}/metadata/{key}" if path
                             else f"metadata/{key}",
-                            "metadata.p only on a profile clip",
+                            "metadata.p only on a profile node",
                             metadata[key],
                             "move the foreign metadata into a "
                             "metadata.p extensions envelope or keep "
@@ -1171,18 +1183,24 @@ def _build_parser():
     write.add_argument("path", help="editable view .json document")
     write.add_argument("-o", "--out", dest="output", default=None,
                        help="output .otio file (default: stdout)")
+    write.add_argument("--overwrite", action="store_true",
+                       help="replace an existing output file")
     check = sub.add_parser("check", help="check a profile document")
     check.add_argument("path", help="OTIO profile .otio document")
     read = sub.add_parser("read", help="recover the view from a profile")
     read.add_argument("path", help="OTIO profile .otio document")
     read.add_argument("-o", "--out", dest="output", default=None,
                       help="output view .json file (default: stdout)")
+    read.add_argument("--overwrite", action="store_true",
+                      help="replace an existing output file")
     flat = sub.add_parser(
         "export-flattened",
         help="export the native cut without metadata.p (never editable)")
     flat.add_argument("path", help="editable view .json document")
     flat.add_argument("-o", "--out", dest="output", default=None,
                       help="output .otio file (default: stdout)")
+    flat.add_argument("--overwrite", action="store_true",
+                      help="replace an existing output file")
     return parser
 
 
@@ -1203,20 +1221,36 @@ def _read_input(path):
             "supply a readable .json or .otio path")
 
 
-def _write_output(text_value, output):
-    """True on success; on an unreadable output path, report and False."""
+def _write_output(text_value, output, overwrite=False):
+    """Exit code for writing: 0 written, 1 refused (exists), 2 unreadable.
+
+    An existing output target is refused unchanged (exit 1) unless
+    ``overwrite`` is set, matching the render CLI's OUTPUT_EXISTS
+    refusal behaviour; the catalogued code used here is
+    ``PRESERVATION_REQUIRED`` because overwriting would discard the
+    existing file's contents.
+    """
     if output is None:
         sys.stdout.write(text_value)
-        return True
+        return 0
+    target = Path(output)
+    if not overwrite and (target.exists() or target.is_symlink()):
+        _emit_diagnostics([_diag(
+            "operation", "PRESERVATION_REQUIRED", "output",
+            "output path that does not exist, or --overwrite",
+            f"existing output {str(target)!r}",
+            "choose a different output path, remove the existing "
+            "file, or pass --overwrite")], sys.stderr)
+        return 1
     try:
-        Path(output).write_text(text_value, encoding="utf-8")
+        target.write_text(text_value, encoding="utf-8")
     except OSError as exc:
         _emit_diagnostics([_diag(
             "structure", "INVALID_SCHEMA", "output",
             "writable output file", exc.strerror or "unwritable",
             "supply a writable output path")], sys.stderr)
-        return False
-    return True
+        return 2
+    return 0
 
 
 def main(argv=None):
@@ -1249,9 +1283,8 @@ def main(argv=None):
     except ProfileError as exc:
         _emit_diagnostics(exc.diagnostics or [exc.diagnostic], sys.stderr)
         return 1
-    if not _write_output(text_value, args.output):
-        return 2
-    return 0
+    return _write_output(text_value, args.output,
+                         overwrite=getattr(args, "overwrite", False))
 
 
 if __name__ == "__main__":
