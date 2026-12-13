@@ -1,0 +1,554 @@
+"""Bounded, atomic timeline edits (contract Sections 12, 6 and 11).
+
+Proofs: the Café corpus (Step T then Step P equals ``examples/tiny.json``),
+dry runs, exact Section 12.3 refusals, all-or-nothing batches, gap
+arithmetic, and the command line.
+"""
+
+import copy
+import json
+import re
+import subprocess
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+from open_timeline import edit
+from open_timeline import inspect
+from open_timeline import text
+
+ROOT = Path(__file__).resolve().parents[1]
+BASIS = ROOT / "corpus/cafe/inputs/basis.json"
+TINY = ROOT / "examples/tiny.json"
+TRIM = ROOT / "corpus/cafe/ops/trim.json"
+PIN = ROOT / "corpus/cafe/ops/pin.json"
+PROFILE = "provisional.open-timeline/otio-profile@0"
+U2 = "C0/picture/u2"
+TRAILING = "C0/picture/gap/trailing"
+
+
+def read(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def trim_request(**changes):
+    request = read(TRIM)
+    request["operations"][0].update(changes)
+    return request
+
+
+def frames(count):
+    return {"num": str(count), "den": "1", "unit": "frames"}
+
+
+def gapped():
+    """Basis with room and explicit gaps: ``u1, g1(12), u2, g2(6)``.
+
+    Film duration 300 frames; the derived trailing gap is ``[162, 300)``.
+    """
+    doc = read(BASIS)
+    doc["film"]["duration"] = frames(300)
+    picture = doc["film"]["tracks"][0]["items"]
+    u1, u2 = picture
+    picture[:] = [u1, {"item_id": "g1", "kind": "gap", "duration": frames(12)},
+                  u2, {"item_id": "g2", "kind": "gap", "duration": frames(6)}]
+    return doc
+
+
+def durations(doc):
+    return [(item["item_id"], int(item["duration"]["num"])
+             / int(item["duration"]["den"]))
+            for item in doc["film"]["tracks"][0]["items"]]
+
+
+def film_range(doc, placement):
+    return inspect.uses(doc, placement=placement)["matches"][0]["film_range"]
+
+
+def picture_at(doc, frame):
+    return [c for c in inspect.at_frame(doc, frame)["contributors"]
+            if c["family"] == "picture"]
+
+
+def audio_at(doc, frame):
+    return [c for c in inspect.at_frame(doc, frame)["contributors"]
+            if c["family"] == "audio"]
+
+
+# ---------------------------------------------------------------------------
+# Café evidence
+# ---------------------------------------------------------------------------
+
+def test_cafe_twice_trim_then_pin_equals_tiny_json():
+    step_t = edit.apply(BASIS, read(TRIM))
+    assert step_t.status == "applied"
+    assert step_t.response["results"] == [{
+        "id": "op1", "status": "applied",
+        "changed_ids": [TRAILING, U2], "diagnostics": []}]
+    # The proposal is the corpus's expected view for Step T.
+    assert edit.diff(read(ROOT / "corpus/cafe/expected/trim.json")["view"],
+                     step_t.document) == []
+    assert film_range(step_t.document, U2) == {"start": 72, "end": 132,
+                                               "unit": "frames"}
+
+    step_p = edit.apply(step_t.document, read(PIN))
+    assert step_p.status == "applied"
+    assert [result["changed_ids"] for result in step_p.response["results"]] \
+        == [["C0/picture/u1"], ["defaults/cafe/picture"]]
+    assert edit.diff(step_p.document, TINY) == []
+    assert step_p.text == text.format_document(read(TINY))
+
+
+def test_trailing_gap_is_black_and_music_is_untouched():
+    before = read(BASIS)
+    after = edit.apply(before, read(TRIM)).document
+    tail = picture_at(after, 138)[0]
+    assert (tail["placement"], tail["derived"], tail["fill"]) \
+        == (TRAILING, True, "black")
+    assert tail["film_range"] == {"start": 132, "end": 144, "unit": "frames"}
+    assert picture_at(after, 131)[0]["placement"] == U2
+    for frame in (0, 100, 131, 138, 143):
+        assert audio_at(after, frame) == audio_at(before, frame)
+    assert inspect.at_frame(after, 144)["in_range"] is False
+
+
+def test_response_shape_is_exact_section_12_3():
+    applied = edit.apply(BASIS, read(TRIM))
+    response = applied.response
+    assert set(response) == {"schema_version", "profile_id", "basis",
+                             "status", "results", "patch", "omissions"}
+    assert (response["schema_version"], response["profile_id"],
+            response["status"], response["omissions"]) \
+        == (0, PROFILE, "applied", [])
+    assert response["basis"] == {"document_id": "doc/cafe-twice",
+                                 "basis_id": "C0"}
+    assert set(response["results"][0]) == {"id", "status", "changed_ids",
+                                           "diagnostics"}
+    assert response["patch"] == [{
+        "path": "film/tracks[0]/items[1]/duration",
+        "before": frames(72), "after": frames(60)}]
+
+
+def test_dry_run_previews_the_same_patch_and_writes_nothing(tmp_path):
+    path = tmp_path / "basis.json"
+    original = BASIS.read_bytes()
+    path.write_bytes(original)
+    applied = edit.apply(path, read(TRIM))
+    preview = edit.apply(path, read(TRIM), dry_run=True)
+    assert preview.status == "previewed"
+    assert preview.document == applied.document
+    assert preview.text == applied.text
+    expected = copy.deepcopy(applied.response)
+    expected["status"] = expected["results"][0]["status"] = "previewed"
+    assert preview.response == expected
+    assert path.read_bytes() == original
+
+
+def test_section_12_3_refusal_example_is_reproduced_exactly():
+    spec = (ROOT / "spec/contract.md").read_text(encoding="utf-8")
+    block = re.search(r"```json\n(.*?)```",
+                      spec[spec.index("## 12.3"):], re.S).group(1)
+    stale = edit.apply(TINY, read(TRIM))
+    assert stale.status == "refused"
+    assert stale.response == json.loads(block)
+    assert stale.document is None and stale.text is None
+
+
+def test_callable_trim_derives_the_duration_from_the_end():
+    result = edit.trim(BASIS, U2, 132)
+    assert result.status == "applied"
+    assert result.response["results"][0]["changed_ids"] == [TRAILING, U2]
+    assert film_range(result.document, U2)["end"] == 132
+    # The same end as a wire rational and as an exact fraction.
+    assert edit.trim(BASIS, U2, {"num": "264", "den": "2",
+                                 "unit": "frames"}).document == result.document
+    assert edit.trim(BASIS, U2, Fraction(132)).document == result.document
+    assert edit.trim(BASIS, U2, 132, expected_end=144).document \
+        == result.document
+
+
+# ---------------------------------------------------------------------------
+# Refusals
+# ---------------------------------------------------------------------------
+
+def test_stale_basis_and_expected_reads_are_refused():
+    wrong = trim_request()
+    wrong["basis"]["document_id"] = "doc/other"
+    stale = edit.apply(BASIS, wrong)
+    assert stale.status == "refused"
+    assert stale.diagnostics == [{
+        "stage": "operation", "code": "STALE_BASIS", "operation_index": 0,
+        "path": "basis/document_id", "expected": "doc/cafe-twice",
+        "actual": "doc/other", "remedy": "re-inspect and reissue the batch"}]
+    assert stale.response["patch"] is None
+
+    read_fault = trim_request()
+    read_fault["expected_reads"] = [{"path": "film/tracks[0]/items[1]/duration",
+                                      "value": frames(60)}]
+    stale = edit.apply(BASIS, read_fault)
+    assert [d["code"] for d in stale.diagnostics] == ["STALE_BASIS"]
+    assert stale.diagnostics[0]["path"] == "film/tracks[0]/items[1]/duration"
+    assert stale.diagnostics[0]["expected"] == frames(60)
+    assert stale.diagnostics[0]["actual"] == frames(72)
+
+
+def test_name_targets_are_ambiguous_or_missing():
+    ambiguous = edit.apply(BASIS, trim_request(target="Café"))
+    assert ambiguous.status == "refused"
+    assert ambiguous.diagnostics == [{
+        "stage": "operation", "code": "AMBIGUOUS_TARGET", "operation_index": 0,
+        "path": "target", "expected": ["C0/picture/u1", U2],
+        "actual": "Café", "remedy": "address the placement path, not the "
+        "display name"}]
+    missing = edit.apply(BASIS, trim_request(target="C0/picture/nowhere"))
+    assert [d["code"] for d in missing.diagnostics] == ["MISSING_MEDIA"]
+    assert missing.response["results"][0]["changed_ids"] == []
+
+
+def test_out_of_range_trims_are_refused():
+    negative = edit.apply(BASIS, trim_request(duration=frames(-1)))
+    assert negative.status == "refused"
+    assert [(d["code"], d["path"]) for d in negative.diagnostics] \
+        == [("INVALID_RANGE", "operations[0]/duration")]
+
+    roomy = read(BASIS)
+    roomy["film"]["duration"] = frames(300)
+    beyond_member = edit.trim(roomy, U2, 272)
+    assert beyond_member.status == "refused"
+    diagnostic = beyond_member.diagnostics[0]
+    assert (diagnostic["stage"], diagnostic["code"], diagnostic["path"]) \
+        == ("resolution", "RANGE_EXCEEDS_MEMBER", U2)
+
+    beyond_film = edit.trim(BASIS, U2, 160)
+    assert beyond_film.status == "refused"
+    assert [(d["stage"], d["code"], d["operation_index"])
+            for d in beyond_film.diagnostics] == [("time", "INVALID_TIME", 0)]
+
+
+def test_float_times_and_stale_ends_are_refused():
+    for bad in (132.0, True, "132", None):
+        refused = edit.trim(BASIS, U2, bad)
+        assert refused.status == "refused"
+        assert [(d["code"], d["path"]) for d in refused.diagnostics] \
+            == [("INVALID_RANGE", "operations[0]/end")]
+    stale = edit.trim(BASIS, U2, 132, expected_end=120)
+    assert stale.status == "refused"
+    assert stale.diagnostics == [{
+        "stage": "operation", "code": "STALE_BASIS", "operation_index": 0,
+        "path": "film/tracks[0]/items[1]/duration",
+        "expected": frames(120), "actual": frames(72),
+        "remedy": "re-inspect and reissue the batch"}]
+    assert edit.trim(BASIS, "C0/picture/nowhere", 132).diagnostics[0]["code"] \
+        == "MISSING_MEDIA"
+
+
+def test_failing_second_operation_leaves_no_partial_application():
+    doc = read(BASIS)
+    untouched = copy.deepcopy(doc)
+    request = trim_request()
+    request["operations"].append({
+        "id": "op2", "op": "trim_use", "target": U2,
+        "expected_duration": frames(72), "duration": frames(12)})
+    result = edit.apply(doc, request)
+    assert result.status == "refused" and result.document is None
+    assert result.response["patch"] is None
+    assert [(r["id"], r["status"], r["changed_ids"], len(r["diagnostics"]))
+            for r in result.response["results"]] \
+        == [("op1", "refused", [], 0), ("op2", "refused", [], 1)]
+    assert result.diagnostics[0]["operation_index"] == 1
+    assert result.diagnostics[0]["actual"] == frames(60)
+    assert doc == untouched
+
+
+def test_wire_catalogue_is_unchanged():
+    assert edit.WIRE_OPERATIONS == ("annotate", "clear_pin", "set_default",
+                                    "set_pin", "trim_use")
+    refused = edit.apply(BASIS, trim_request(op="move_use"))
+    assert refused.status == "refused"
+    assert refused.diagnostics == [{
+        "stage": "operation", "code": "INVALID_SCHEMA", "operation_index": 0,
+        "path": "operations[0]/op", "expected": list(edit.WIRE_OPERATIONS),
+        "actual": "move_use", "remedy": "use a catalogued operation"}]
+
+
+def test_invalid_documents_are_refused_not_edited():
+    negative = read(BASIS)
+    negative["film"]["tracks"][0]["items"][1]["duration"] = frames(-1)
+    refused = edit.apply(negative, read(TRIM))
+    assert refused.status == "refused"
+    assert [(d["stage"], d["code"]) for d in refused.diagnostics] \
+        == [("time", "INVALID_TIME")]
+    refused = edit.apply([], {"operations": []})
+    assert refused.status == "refused"
+    assert refused.diagnostics[0]["code"] == "INVALID_SCHEMA"
+    assert refused.response["results"] == [{
+        "id": None, "status": "refused", "changed_ids": [],
+        "diagnostics": refused.diagnostics}]
+
+
+def test_unpreservable_numbers_refuse_the_rewrite():
+    doc = read(BASIS)
+    doc["film"]["tracks"][0]["items"][1]["extensions"] = {"vendor.extra": {
+        "k": [0.1]}}
+    refused = edit.apply(doc, read(TRIM))
+    assert refused.status == "refused"
+    assert [(d["code"], d["path"], d["operation_index"])
+            for d in refused.diagnostics] \
+        == [("PRESERVATION_REQUIRED",
+             "film/tracks[0]/items[1]/extensions/vendor.extra/k[0]", 0)]
+
+
+def test_invalid_request_envelopes_are_refused():
+    request = read(TRIM)
+    for broken in ([], dict(request, schema_version=1),
+                   dict(request, profile_id="other"),
+                   dict(request, basis=None), dict(request, basis={"x": 1}),
+                   dict(request, operations={}),
+                   dict(request, operations=[{"op": "annotate"}]),
+                   dict(request, operations=[request["operations"][0],
+                                             request["operations"][0]])):
+        refused = edit.apply(BASIS, broken)
+        assert refused.status == "refused", broken
+        assert [d["code"] for d in refused.diagnostics] == ["INVALID_SCHEMA"]
+        assert all(result["changed_ids"] == []
+                   for result in refused.response["results"])
+
+
+def test_empty_batch_applies_nothing():
+    result = edit.apply(BASIS, {"schema_version": 0, "profile_id": PROFILE,
+                                "basis": {"document_id": "doc/cafe-twice"},
+                                "operations": []})
+    assert result.status == "applied"
+    assert result.response["results"] == [] and result.response["patch"] == []
+
+
+# ---------------------------------------------------------------------------
+# Move
+# ---------------------------------------------------------------------------
+
+def test_move_shifts_only_the_use_and_its_neighbouring_gaps():
+    doc = gapped()
+    untouched = copy.deepcopy(doc)
+    later = edit.move(doc, U2, 90)
+    assert later.status == "applied"
+    assert durations(later.document) == [("u1", 72), ("g1", 18), ("u2", 72),
+                                          ("g2", 0)]
+    assert film_range(later.document, U2)["start"] == 90
+    assert film_range(later.document, "C0/picture/u1") \
+        == {"start": 0, "end": 72, "unit": "frames"}
+    assert later.response["results"][0]["changed_ids"] \
+        == ["C0/picture/g1", "C0/picture/g2"]
+    assert later.response["patch"] == [
+        {"path": "film/tracks[0]/items[1]/duration", "before": frames(12),
+         "after": frames(18)},
+        {"path": "film/tracks[0]/items[3]/duration", "before": frames(6),
+         "after": frames(0)}]
+    use = later.document["film"]["tracks"][0]["items"][2]
+    assert {k: v for k, v in use.items() if k != "duration"} \
+        == {k: v for k, v in doc["film"]["tracks"][0]["items"][2].items()
+            if k != "duration"}
+    assert doc == untouched
+
+    earlier = edit.move(doc, U2, 78)
+    assert durations(earlier.document) == [("u1", 72), ("g1", 6), ("u2", 72),
+                                           ("g2", 12)]
+    assert film_range(earlier.document, U2)["start"] == 78
+    assert earlier.response["results"][0]["changed_ids"] \
+        == ["C0/picture/g1", "C0/picture/g2"]
+
+
+def test_move_inserts_a_gap_and_never_deletes_one():
+    doc = read(BASIS)
+    doc["film"]["duration"] = frames(300)
+    moved = edit.move(doc, U2, 90)
+    assert moved.status == "applied"
+    assert durations(moved.document) == [("u1", 72), ("gap-1", 18), ("u2", 72)]
+    # The time comes from the derived trailing gap, which starts 18 later.
+    assert moved.response["results"][0]["changed_ids"] \
+        == ["C0/picture/gap-1", TRAILING]
+    assert moved.response["patch"] == [{
+        "path": "film/tracks[0]/items[1]",
+        "after": {"item_id": "gap-1", "kind": "gap",
+                  "duration": frames(18)}}]
+    # Back to its start: the inserted gap is consumed to zero and kept,
+    # and the freed time becomes the gap after the use.
+    back = edit.move(moved.document, U2, 72)
+    assert back.status == "applied"
+    assert durations(back.document) == [("u1", 72), ("gap-1", 0), ("u2", 72),
+                                        ("gap-2", 18)]
+    assert edit.diff(doc, back.document) == [
+        {"path": "film/tracks[0]/items[1]", "after": {
+            "item_id": "gap-1", "kind": "gap", "duration": frames(0)}},
+        {"path": "film/tracks[0]/items[3]", "after": {
+            "item_id": "gap-2", "kind": "gap", "duration": frames(18)}}]
+
+
+def test_move_refuses_occupied_or_out_of_bounds_destinations():
+    doc = gapped()
+    picture = doc["film"]["tracks"][0]["items"]
+    third = copy.deepcopy(picture[2])
+    third["item_id"], third["extensions"] = "u3", {}
+    del third["note"]
+    picture.append(third)  # u1, g1(12), u2, g2(6), u3: u2 starts at 84
+
+    def refusal(start, expected, remedy):
+        result = edit.move(doc, U2, start)
+        assert result.status == "refused" and result.document is None
+        assert result.diagnostics == [{
+            "stage": "operation", "code": "INVALID_RANGE",
+            "operation_index": 0, "path": "operations[0]/start",
+            "expected": frames(expected), "actual": frames(start),
+            "remedy": remedy}]
+        return result
+
+    refusal(60, 72, "a start at or after the end of the preceding media")
+    refusal(100, 90, "a start no later than the start of the following media")
+    # The use ends the track: the trailing gap offers room up to 228.
+    doc = gapped()
+    refusal(229, 228, "a start that keeps the use inside the film")
+    # Without any gap the basis has no room either way.
+    assert [d["expected"] for d in edit.move(read(BASIS), U2, 90).diagnostics] \
+        == [frames(72)]
+    assert [d["expected"] for d in edit.move(read(BASIS), U2, 60).diagnostics] \
+        == [frames(72)]
+
+
+def test_move_checks_the_base_and_exact_times():
+    doc = gapped()
+    stale = edit.move(doc, U2, 90, expected_start=72)
+    assert stale.status == "refused"
+    assert stale.diagnostics == [{
+        "stage": "operation", "code": "STALE_BASIS", "operation_index": 0,
+        "path": "film/tracks[0]/items[2]", "expected": frames(72),
+        "actual": frames(84), "remedy": "re-inspect and reissue the batch"}]
+    ok = edit.move(doc, U2, {"num": "180", "den": "2", "unit": "frames"},
+                   expected_start=84)
+    assert ok.status == "applied"
+    for bad in (90.0, True, None, {"num": "90", "den": "1", "unit": "samples"}):
+        assert [d["code"] for d in edit.move(doc, U2, bad).diagnostics] \
+            == ["INVALID_RANGE"]
+    assert [d["code"] for d in edit.move(doc, "C0/picture/nowhere", 90)
+            .diagnostics] == ["MISSING_MEDIA"]
+
+
+def test_hundred_one_frame_moves_equal_one_hundred_frame_move():
+    doc = read(BASIS)
+    doc["film"]["duration"] = frames(300)
+    stepped = doc
+    for start in range(73, 173):
+        stepped = edit.move(stepped, U2, start).document
+    jumped = edit.move(doc, U2, 172).document
+    assert stepped == jumped
+    assert durations(stepped) == [("u1", 72), ("gap-1", 100), ("u2", 72)]
+    assert film_range(stepped, U2) == {"start": 172, "end": 244,
+                                       "unit": "frames"}
+    assert Fraction(172) / 24 == Fraction(43, 6)  # exact, never a float clock
+
+
+# ---------------------------------------------------------------------------
+# Diff
+# ---------------------------------------------------------------------------
+
+def test_direct_text_change_and_batch_produce_the_same_diff():
+    patch = edit.apply(BASIS, read(TRIM)).response["patch"]
+    edited = read(BASIS)
+    edited["film"]["tracks"][0]["items"][1]["duration"] = {
+        "num": "120", "den": "2", "unit": "frames"}
+    assert edit.diff(BASIS, edited) == patch
+    reordered = json.loads(json.dumps(edited), object_pairs_hook=lambda pairs: dict(reversed(pairs)))
+    assert edit.diff(BASIS, reordered) == patch
+    # A path file is read like a decoded document.
+    assert edit.diff(BASIS, str(TINY)) == edit.diff(BASIS, TINY)
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+
+def run_cli(*args, stdin=None):
+    return subprocess.run([sys.executable, "-m", "open_timeline.edit", *args],
+                          input=stdin, capture_output=True, text=True,
+                          cwd=ROOT)
+
+
+def test_cli_dry_run_applied_refused_and_batch(tmp_path):
+    doc = tmp_path / "basis.json"
+    doc.write_bytes(BASIS.read_bytes())
+    ops = tmp_path / "trim.json"
+    ops.write_text(json.dumps(read(TRIM)), encoding="utf-8")
+
+    dry = run_cli(str(doc), "--ops", str(ops), "--dry-run", "--json")
+    assert dry.returncode == 0
+    assert json.loads(dry.stdout)["status"] == "previewed"
+    assert doc.read_bytes() == BASIS.read_bytes()
+
+    applied = run_cli(str(doc), "--ops", str(ops))
+    assert applied.returncode == 0, applied.stderr
+    assert "applied" in applied.stdout and "op1 applied" in applied.stdout
+    rewritten = doc.read_bytes()
+    assert rewritten != BASIS.read_bytes()
+    assert rewritten.decode("utf-8") == text.format_document(
+        edit.apply(BASIS, read(TRIM)).document)
+
+    refused = run_cli(str(doc), "--ops", str(ops), "--json")
+    assert refused.returncode == 1
+    response = json.loads(refused.stdout)
+    assert response["status"] == "refused"
+    assert response["results"][0]["diagnostics"][0]["code"] == "STALE_BASIS"
+    assert doc.read_bytes() == rewritten
+
+    batch = run_cli("batch", str(doc), stdin=json.dumps(read(TRIM)))
+    assert batch.returncode == 1
+    assert json.loads(batch.stdout) == response
+
+    final = tmp_path / "final.json"
+    final.write_bytes(BASIS.read_bytes())
+    fresh = run_cli("batch", str(final), stdin=json.dumps(trim_request()))
+    assert fresh.returncode == 0, fresh.stderr
+    applied = json.loads(fresh.stdout)
+    assert applied["status"] == "applied"
+    assert applied["patch"] == [{"path": "film/tracks[0]/items[1]/duration",
+                                 "before": frames(72), "after": frames(60)}]
+    assert final.read_text(encoding="utf-8") == rewritten.decode("utf-8")
+
+
+def test_cli_unreadable_inputs_exit_2(tmp_path):
+    missing = run_cli(str(tmp_path / "missing.json"), "--ops",
+                      str(tmp_path / "missing.json"))
+    assert missing.returncode == 2
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    assert run_cli(str(BASIS), "--ops", str(bad)).returncode == 2
+    assert run_cli("batch", str(bad), stdin=json.dumps(read(TRIM))) \
+        .returncode == 2
+
+
+def test_trim_runs_without_any_otio_adapter():
+    blocker = r"""
+import sys
+class Blocker:
+    def find_spec(self, name, path=None, target=None):
+        lowered = name.lower()
+        if "otio" in lowered or "adapter" in lowered:
+            raise AssertionError("adapter imported: " + name)
+        return None
+sys.meta_path.insert(0, Blocker())
+from open_timeline import edit
+result = edit.trim("corpus/cafe/inputs/basis.json", "C0/picture/u2", 132)
+assert result.status == "applied", result.response
+assert not [name for name in sys.modules
+            if "otio" in name.lower() or "adapter" in name.lower()]
+print("ok")
+"""
+    proc = subprocess.run([sys.executable, "-c", blocker], cwd=ROOT,
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ok"
+
+
+@pytest.mark.parametrize("bad", [1.5, True])
+def test_no_float_or_bool_time_is_ever_accepted(bad):
+    assert edit.trim(BASIS, U2, bad).status == "refused"
+    assert edit.move(gapped(), U2, bad).status == "refused"
