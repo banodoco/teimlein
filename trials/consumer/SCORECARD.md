@@ -446,7 +446,7 @@ is step 3 renderer behaviour, not a stock-reader fact.
 - The pytest benchmark test emits these medians with
   `capsys.disabled()` under the `OCD11-BENCH` marker,
   so they reach the hosted CI log even without `-s`.
-- Hosted (different environment): see run <to be recorded by orchestrator>
+Hosted (different environment): GitHub-hosted ubuntu-24.04, Python 3.12.16, Node v22.23.5, [run 49061950064](https://github.com/banodoco/teimlein/actions/runs/49061950064/job/150915368245) on `15a63aff`, medians of 7 runs: Python inspect 75.4 ms, Python batch 112.3 ms, TypeScript inspect 103.7 ms, TypeScript batch 142.5 ms (recorded by the orchestrator from the `OCD11-BENCH` log line). The ordering matches the local run; absolute times are about 1.4x higher on the hosted runner.
 
 ## Unresolved findings (8)
 
