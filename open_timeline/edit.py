@@ -508,13 +508,19 @@ def _move(working, op, index, clock):
     duration = native(items[ii])
     try:
         new_start = _exact(op.get("start"), family, clock, "start", index)
-        if op.get("expected_start") is not None:
-            expected = _exact(op["expected_start"], family, clock,
-                              "expected_start", index)
+        given = op.get("expected_start")
+        if given is not None:
+            expected = _exact(given, family, clock, "expected_start", index)
             if expected != start:
+                # Both starts are reported in the unit the caller wrote
+                # the expectation in: the track's native unit for a bare
+                # number, as ``trim`` reports a checked end.
+                caller = given["unit"] if isinstance(given, dict) else unit
                 raise _Refusal(_diag(
                     "STALE_BASIS", f"film/tracks[{ti}]/items[{ii}]",
-                    wire(expected), wire(start), _REISSUE, index))
+                    _wire(_in_unit(expected, caller, family, clock), caller),
+                    _wire(_in_unit(start, caller, family, clock), caller),
+                    _REISSUE, index))
     except _Refusal as exc:
         return working, [exc.args[0]]
 
@@ -846,10 +852,17 @@ def _read_request(path):
     ``load_raw`` refuses a duplicate key (at any depth) and a nonfinite
     number (``NaN``, ``Infinity``, an overflowing literal) where plain
     JSON decoding would silently keep the last value; the fault is one
-    ``INVALID_SCHEMA`` diagnostic under ``request``.
+    ``INVALID_SCHEMA`` diagnostic under ``request``. So is text that is
+    not UTF-8.
     """
     try:
         return load_raw(path)
+    except UnicodeDecodeError as exc:
+        raise InspectionError({
+            "stage": "structure", "code": "INVALID_SCHEMA",
+            "path": "request", "expected": "UTF-8 JSON batch request",
+            "actual": f"invalid UTF-8 at byte {exc.start}",
+            "remedy": "supply a UTF-8 JSON batch request"}) from None
     except InspectionError as exc:
         diagnostic = dict(exc.diagnostic)
 
@@ -863,11 +876,11 @@ def _read_request(path):
         raise InspectionError(diagnostic) from None
 
 
-def _read_request_text(request_text):
-    """Decode one request given as text (stdin) as a request file is."""
+def _read_request_text(request_bytes):
+    """Decode one request given as bytes (stdin) as a request file is."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "request.json"
-        path.write_text(request_text, encoding="utf-8")
+        path.write_bytes(request_bytes)
         return _read_request(path)
 
 
@@ -877,7 +890,8 @@ def main(argv=None):
     ``edit PATH --ops OPS.json [--dry-run] [--json]`` exits 0 for an
     applied or previewed batch, 1 for a refusal, and 2 when the document
     or request cannot be read. ``batch PATH`` reads the request from
-    stdin and always emits one JSON response.
+    stdin and always emits one JSON response; a request that is not
+    UTF-8 is refused like any other unreadable one.
     """
     args = list(sys.argv[1:] if argv is None else argv)
     batch = bool(args) and args[0] == "batch"
@@ -887,7 +901,7 @@ def main(argv=None):
             if len(args) != 2 or args[1].startswith("-"):
                 parser.error("usage: batch PATH, with the request on stdin")
             parsed = parser.parse_args([args[1], "--json"])
-            request = _read_request_text(sys.stdin.read())
+            request = _read_request_text(sys.stdin.buffer.read())
         else:
             parsed = parser.parse_args(args)
             if parsed.ops is None:

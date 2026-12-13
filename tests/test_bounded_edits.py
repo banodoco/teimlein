@@ -466,6 +466,15 @@ def test_move_checks_the_base_and_exact_times():
     ok = edit.move(doc, U2, {"num": "180", "den": "2", "unit": "frames"},
                    expected_start=84)
     assert ok.status == "applied"
+    # A checked start is reported in the unit the caller wrote it in.
+    assert edit.move(doc, U2, 90, expected_start=seconds(3)).diagnostics == [{
+        "stage": "operation", "code": "STALE_BASIS", "operation_index": 0,
+        "path": "film/tracks[0]/items[2]", "expected": seconds(3),
+        "actual": wire(Fraction(7, 2), "seconds"),
+        "remedy": "re-inspect and reissue the batch"}]
+    assert edit.move(doc, U2, 90,
+                     expected_start=wire(Fraction(7, 2), "seconds")).status \
+        == "applied"
     for bad in (90.0, True, None, {"num": "90", "den": "1", "unit": "samples"}):
         assert [d["code"] for d in edit.move(doc, U2, bad).diagnostics] \
             == ["INVALID_RANGE"]
@@ -708,6 +717,30 @@ def test_cli_refuses_duplicate_keys_and_nonfinite_numbers(fault, tmp_path):
         assert refused.returncode == 2, refused.stderr
         assert json.loads(refused.stdout)["code"] == "INVALID_SCHEMA"
         assert doc.read_bytes() == original
+
+
+def test_cli_refuses_request_bytes_that_are_not_utf8(tmp_path):
+    doc = tmp_path / "basis.json"
+    doc.write_bytes(BASIS.read_bytes())
+    original = doc.read_bytes()
+    good = json.dumps(trim_request()).encode("utf-8")
+    for request_bytes, offset in ((b'\xff\xfe{"schema_version": 0}', 0),
+                                  (good[:-1] + b'\xff', len(good) - 1)):
+        ops = tmp_path / "ops.json"
+        ops.write_bytes(request_bytes)
+        for outcome in (
+                run_cli(str(doc), "--ops", str(ops), "--json"),
+                subprocess.run([sys.executable, "-m", "open_timeline.edit",
+                                "batch", str(doc)], input=request_bytes,
+                               capture_output=True, cwd=ROOT)):
+            assert outcome.returncode == 2, outcome.stderr
+            assert not outcome.stderr
+            assert json.loads(outcome.stdout) == {
+                "stage": "structure", "code": "INVALID_SCHEMA",
+                "path": "request", "expected": "UTF-8 JSON batch request",
+                "actual": f"invalid UTF-8 at byte {offset}",
+                "remedy": "supply a UTF-8 JSON batch request"}
+            assert doc.read_bytes() == original
 
 
 def test_cli_unreadable_inputs_exit_2(tmp_path):
