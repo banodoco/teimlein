@@ -1,0 +1,60 @@
+{
+  "schema_version": 0,
+  "profile_id": "provisional.open-timeline/otio-profile@0",
+  "otio_version": "0.18.1",
+  "document_id": "doc/speed-2x",
+  "title": "Speed 2x",
+  "clock": {
+    "fps": {"num": "24", "den": "1", "unit": "frames_per_second"},
+    "sample_rate": 48000
+  },
+  "definitions": [
+    {
+      "id": "shot",
+      "revision": 1,
+      "members": [
+        {
+          "id": "M",
+          "locator": "media/shot-2x.mov",
+          "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "frames": {"num": "192", "den": "1", "unit": "frames"}
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "M",
+            "in": {"num": "0", "den": "1", "unit": "frames"},
+            "duration": {"num": "192", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"}
+          }
+        ]
+      }
+    }
+  ],
+  "defaults": [
+    {"definition": "shot", "family": "picture", "revision": 1, "member": "M"}
+  ],
+  "film": {
+    "id": "F",
+    "duration": {"num": "96", "den": "1", "unit": "frames"},
+    "tracks": [
+      {
+        "id": "main",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "u1",
+            "kind": "use",
+            "definition": "shot",
+            "in": {"num": "0", "den": "1", "unit": "frames"},
+            "duration": {"num": "96", "den": "1", "unit": "frames"},
+            "speed": {"num": "2", "den": "1", "unit": "multiplier"}
+          }
+        ]
+      }
+    ]
+  }
+}
