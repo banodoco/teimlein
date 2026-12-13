@@ -42,6 +42,7 @@ from fractions import Fraction
 from io import BytesIO
 from pathlib import Path
 
+from . import producers
 from .clock import Clock as TimelineClock
 from .clock import boundary
 from .identity import ABSENT
@@ -255,24 +256,18 @@ def _gain(effects, family, where):
     return gain
 
 
-_PRODUCER_KEY = "vendor.producer"
-
-
 def _check_producer_claims(objects, where):
-    # Only the exact vendor.producer entry carrying an explicit boolean
-    # ``required: true`` is a required claim (Sections 9-10).  Optional
-    # data under any other name, or without that boolean, is preserved
-    # extension data and never blocks a render.
-    for obj in objects:
-        if not isinstance(obj, dict):
-            continue
-        extensions = obj.get("extensions")
-        if not isinstance(extensions, dict):
-            continue
-        claim = extensions.get(_PRODUCER_KEY)
-        if isinstance(claim, dict) and claim.get("required") is True:
-            _fail("UNSUPPORTED_PRODUCER",
-                  f"{where}: producer claim {_PRODUCER_KEY!r} is unsupported")
+    # The one shared capability check lives in open_timeline.producers:
+    # only the exact vendor.producer entry carrying an explicit boolean
+    # ``required: true`` is a required claim (Sections 9-10), recognised
+    # identically by validation. Optional data under any other name, or
+    # without that boolean, is preserved extension data and never
+    # blocks a render.
+    diags = producers.node_diagnostics(objects, where)
+    if diags:
+        _fail(diags[0]["code"],
+              f"{where}: producer claim "
+              f"{producers.PRODUCER_EXTENSION_KEY!r} is unsupported")
 
 
 def _fallback_picture_dims(document, root):
