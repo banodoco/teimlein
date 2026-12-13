@@ -1,0 +1,15 @@
+{
+  "schema_version": 0,
+  "entries": {
+    "managed:relocatable-plate": {
+      "locator": "media/plate-managed.bin",
+      "digest": "sha256:1dc2b0f1e0736e49f27d9e783a683c3beff6c43f7ba32a527339e8ffc73abd30",
+      "revoked": false
+    },
+    "managed:relocatable-revoked": {
+      "locator": "media/plate-managed.bin",
+      "digest": "sha256:1dc2b0f1e0736e49f27d9e783a683c3beff6c43f7ba32a527339e8ffc73abd30",
+      "revoked": true
+    }
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "schema_version": 0,
+  "profile_id": "provisional.open-timeline/otio-profile@0",
+  "otio_version": "0.18.1",
+  "document_id": "doc/relocatable-demo",
+  "title": "Relocatable demo",
+  "clock": {
+    "fps": {"num": "24", "den": "1", "unit": "frames_per_second"},
+    "sample_rate": 48000
+  },
+  "definitions": [
+    {
+      "id": "plate",
+      "revision": 1,
+      "members": [
+        {
+          "id": "A",
+          "locator": "media/plate-a.bin",
+          "digest": "sha256:f1bd78adfb0ee4896e1c1cdb784c482c22f03c61c1ad62518cee23b99f95524d",
+          "frames": {"num": "96", "den": "1", "unit": "frames"}
+        },
+        {
+          "id": "M",
+          "locator": "managed:relocatable-plate",
+          "digest": "sha256:1dc2b0f1e0736e49f27d9e783a683c3beff6c43f7ba32a527339e8ffc73abd30",
+          "frames": {"num": "96", "den": "1", "unit": "frames"}
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "A",
+            "in": {"num": "0", "den": "1", "unit": "frames"},
+            "duration": {"num": "96", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"}
+          }
+        ]
+      }
+    }
+  ],
+  "defaults": [
+    {"definition": "plate", "family": "picture", "revision": 1, "member": "A"}
+  ],
+  "film": {
+    "id": "R0",
+    "duration": {"num": "144", "den": "1", "unit": "frames"},
+    "tracks": [
+      {
+        "id": "picture",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "u1",
+            "kind": "use",
+            "name": "Plate",
+            "definition": "plate",
+            "in": {"num": "24", "den": "1", "unit": "frames"},
+            "duration": {"num": "72", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"}
+          },
+          {
+            "item_id": "u2",
+            "kind": "use",
+            "name": "Plate",
+            "definition": "plate",
+            "in": {"num": "24", "den": "1", "unit": "frames"},
+            "duration": {"num": "72", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"},
+            "pins": [
+              {
+                "family": "picture",
+                "definition": "plate",
+                "revision": 1,
+                "member": "M",
+                "digest": "sha256:1dc2b0f1e0736e49f27d9e783a683c3beff6c43f7ba32a527339e8ffc73abd30"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -97,6 +97,7 @@ from open_timeline.identity import (
     resolve_identity,
 )
 from open_timeline.inspect import _reject_nonfinite, load_raw
+from open_timeline.locate import media_source
 
 __all__ = [
     "PRODUCER_KEY",
@@ -601,25 +602,11 @@ def publish(source):
 def media_directory(base):
     """Bytes by locator for a document base directory.
     An unreadable locator, a path that escapes ``base`` (including
-    through a symlink) or a managed ID yields no bytes.
+    through a symlink) or a managed ID yields no bytes. Admission
+    is delegated to ``open_timeline.locate.media_source`` without a
+    managed-ID registry, so a managed ID has no resolver here.
     """
-    root = Path(base).resolve()
-
-    class _Directory:
-        def __getitem__(self, locator):
-            if locator.startswith("managed:"):
-                raise KeyError(locator)
-            try:
-                target = (root / locator).resolve()
-            except ValueError:
-                # A locator that cannot name a path, such as one
-                # holding a NUL byte, is an absent asset.
-                raise KeyError(locator) from None
-            if not target.is_relative_to(root):
-                raise KeyError(locator)
-            return target.read_bytes()
-
-    return _Directory()
+    return media_source(base)
 
 
 class _Absent(Exception):
