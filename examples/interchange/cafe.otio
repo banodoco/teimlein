@@ -1,0 +1,722 @@
+{
+  "OTIO_SCHEMA": "SerializableCollection.1",
+  "metadata": {
+    "p": {
+      "schema_version": 0,
+      "profile_id": "provisional.open-timeline/otio-profile@0",
+      "otio_version": "0.18.1",
+      "document_id": "doc/cafe-twice",
+      "clock": {
+        "fps": {
+          "num": "24",
+          "den": "1",
+          "unit": "frames_per_second"
+        },
+        "sample_rate": 48000
+      },
+      "title": "Café twice"
+    }
+  },
+  "name": "Café twice",
+  "children": [
+    {
+      "OTIO_SCHEMA": "Timeline.1",
+      "name": "C0",
+      "metadata": {
+        "p": {
+          "film_id": "C0",
+          "duration": {
+            "num": "144",
+            "den": "1",
+            "unit": "frames"
+          },
+          "defaults": [
+            {
+              "definition": "cafe",
+              "family": "picture",
+              "revision": 7,
+              "member": "A"
+            },
+            {
+              "definition": "score",
+              "family": "audio",
+              "revision": 1,
+              "member": "S"
+            }
+          ]
+        }
+      },
+      "global_start_time": null,
+      "tracks": {
+        "OTIO_SCHEMA": "Stack.1",
+        "name": "tracks",
+        "source_range": null,
+        "effects": [],
+        "markers": [],
+        "enabled": true,
+        "color": null,
+        "metadata": {},
+        "children": [
+          {
+            "OTIO_SCHEMA": "Track.1",
+            "name": "picture",
+            "source_range": null,
+            "effects": [],
+            "markers": [],
+            "enabled": true,
+            "color": null,
+            "metadata": {
+              "p": {
+                "track_id": "picture",
+                "family": "picture"
+              }
+            },
+            "kind": "Video",
+            "children": [
+              {
+                "OTIO_SCHEMA": "Clip.2",
+                "name": "Café",
+                "source_range": {
+                  "OTIO_SCHEMA": "TimeRange.1",
+                  "start_time": {
+                    "OTIO_SCHEMA": "RationalTime.1",
+                    "rate": 24.0,
+                    "value": 24.0
+                  },
+                  "duration": {
+                    "OTIO_SCHEMA": "RationalTime.1",
+                    "rate": 24.0,
+                    "value": 72.0
+                  }
+                },
+                "effects": [],
+                "markers": [],
+                "enabled": true,
+                "color": null,
+                "metadata": {
+                  "p": {
+                    "item_id": "u1",
+                    "kind": "use",
+                    "name": "Café",
+                    "definition": "cafe",
+                    "in": {
+                      "num": "24",
+                      "den": "1",
+                      "unit": "frames"
+                    },
+                    "duration": {
+                      "num": "72",
+                      "den": "1",
+                      "unit": "frames"
+                    },
+                    "speed": {
+                      "num": "1",
+                      "den": "1",
+                      "unit": "multiplier"
+                    }
+                  }
+                },
+                "media_references": {
+                  "A": {
+                    "OTIO_SCHEMA": "ExternalReference.1",
+                    "name": "",
+                    "target_url": "media/cafe-a.mov",
+                    "available_image_bounds": null,
+                    "available_range": {
+                      "OTIO_SCHEMA": "TimeRange.1",
+                      "start_time": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "rate": 24.0,
+                        "value": 0.0
+                      },
+                      "duration": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "rate": 24.0,
+                        "value": 96.0
+                      }
+                    },
+                    "metadata": {
+                      "p": {
+                        "definition": "cafe",
+                        "revision": 7,
+                        "member_id": "A",
+                        "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
+                        "frames": {
+                          "num": "96",
+                          "den": "1",
+                          "unit": "frames"
+                        }
+                      }
+                    }
+                  }
+                },
+                "active_media_reference_key": "A"
+              },
+              {
+                "OTIO_SCHEMA": "Clip.2",
+                "name": "Café",
+                "source_range": {
+                  "OTIO_SCHEMA": "TimeRange.1",
+                  "start_time": {
+                    "OTIO_SCHEMA": "RationalTime.1",
+                    "rate": 24.0,
+                    "value": 24.0
+                  },
+                  "duration": {
+                    "OTIO_SCHEMA": "RationalTime.1",
+                    "rate": 24.0,
+                    "value": 72.0
+                  }
+                },
+                "effects": [],
+                "markers": [],
+                "enabled": true,
+                "color": null,
+                "metadata": {
+                  "p": {
+                    "item_id": "u2",
+                    "kind": "use",
+                    "name": "Café",
+                    "definition": "cafe",
+                    "in": {
+                      "num": "24",
+                      "den": "1",
+                      "unit": "frames"
+                    },
+                    "duration": {
+                      "num": "72",
+                      "den": "1",
+                      "unit": "frames"
+                    },
+                    "speed": {
+                      "num": "1",
+                      "den": "1",
+                      "unit": "multiplier"
+                    },
+                    "note": "two visits",
+                    "extensions": {
+                      "vendor.extra": {
+                        "k": [
+                          0,
+                          false,
+                          "é"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "media_references": {
+                  "A": {
+                    "OTIO_SCHEMA": "ExternalReference.1",
+                    "name": "",
+                    "target_url": "media/cafe-a.mov",
+                    "available_image_bounds": null,
+                    "available_range": {
+                      "OTIO_SCHEMA": "TimeRange.1",
+                      "start_time": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "rate": 24.0,
+                        "value": 0.0
+                      },
+                      "duration": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "rate": 24.0,
+                        "value": 96.0
+                      }
+                    },
+                    "metadata": {
+                      "p": {
+                        "definition": "cafe",
+                        "revision": 7,
+                        "member_id": "A",
+                        "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
+                        "frames": {
+                          "num": "96",
+                          "den": "1",
+                          "unit": "frames"
+                        }
+                      }
+                    }
+                  }
+                },
+                "active_media_reference_key": "A"
+              }
+            ]
+          },
+          {
+            "OTIO_SCHEMA": "Track.1",
+            "name": "music",
+            "source_range": null,
+            "effects": [],
+            "markers": [],
+            "enabled": true,
+            "color": null,
+            "metadata": {
+              "p": {
+                "track_id": "music",
+                "family": "audio"
+              }
+            },
+            "kind": "Audio",
+            "children": [
+              {
+                "OTIO_SCHEMA": "Clip.2",
+                "name": "score",
+                "source_range": {
+                  "OTIO_SCHEMA": "TimeRange.1",
+                  "start_time": {
+                    "OTIO_SCHEMA": "RationalTime.1",
+                    "rate": 24.0,
+                    "value": 0.0
+                  },
+                  "duration": {
+                    "OTIO_SCHEMA": "RationalTime.1",
+                    "rate": 24.0,
+                    "value": 144.0
+                  }
+                },
+                "effects": [],
+                "markers": [],
+                "enabled": true,
+                "color": null,
+                "metadata": {
+                  "p": {
+                    "item_id": "score",
+                    "kind": "use",
+                    "definition": "score",
+                    "in": {
+                      "num": "0",
+                      "den": "1",
+                      "unit": "samples"
+                    },
+                    "duration": {
+                      "num": "288000",
+                      "den": "1",
+                      "unit": "samples"
+                    },
+                    "speed": {
+                      "num": "1",
+                      "den": "1",
+                      "unit": "multiplier"
+                    },
+                    "effects": [
+                      {
+                        "id": "gain-score",
+                        "kind": "gain",
+                        "family": "audio",
+                        "value": {
+                          "num": "1",
+                          "den": "1",
+                          "unit": "linear"
+                        },
+                        "enabled": true
+                      }
+                    ]
+                  }
+                },
+                "media_references": {
+                  "S": {
+                    "OTIO_SCHEMA": "ExternalReference.1",
+                    "name": "",
+                    "target_url": "media/score-s.wav",
+                    "available_image_bounds": null,
+                    "available_range": {
+                      "OTIO_SCHEMA": "TimeRange.1",
+                      "start_time": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "rate": 24.0,
+                        "value": 0.0
+                      },
+                      "duration": {
+                        "OTIO_SCHEMA": "RationalTime.1",
+                        "rate": 24.0,
+                        "value": 144.0
+                      }
+                    },
+                    "metadata": {
+                      "p": {
+                        "definition": "score",
+                        "revision": 1,
+                        "member_id": "S",
+                        "digest": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+                        "samples": {
+                          "num": "288000",
+                          "den": "1",
+                          "unit": "samples"
+                        },
+                        "sample_rate": 48000
+                      }
+                    }
+                  }
+                },
+                "active_media_reference_key": "S"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "OTIO_SCHEMA": "Stack.1",
+      "name": "cafe@7",
+      "source_range": null,
+      "effects": [],
+      "markers": [],
+      "enabled": true,
+      "color": null,
+      "metadata": {
+        "p": {
+          "definition": "cafe",
+          "revision": 7,
+          "members": [
+            {
+              "id": "A",
+              "locator": "media/cafe-a.mov",
+              "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
+              "frames": {
+                "num": "96",
+                "den": "1",
+                "unit": "frames"
+              }
+            }
+          ]
+        }
+      },
+      "children": [
+        {
+          "OTIO_SCHEMA": "Track.1",
+          "name": "",
+          "source_range": null,
+          "effects": [],
+          "markers": [],
+          "enabled": true,
+          "color": null,
+          "metadata": {},
+          "kind": "Video",
+          "children": [
+            {
+              "OTIO_SCHEMA": "Clip.2",
+              "name": "c1",
+              "source_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "rate": 24.0,
+                  "value": 0.0
+                },
+                "duration": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "rate": 24.0,
+                  "value": 96.0
+                }
+              },
+              "effects": [],
+              "markers": [],
+              "enabled": true,
+              "color": null,
+              "metadata": {
+                "p": {
+                  "item_id": "c1",
+                  "kind": "clip",
+                  "member": "A",
+                  "in": {
+                    "num": "0",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "duration": {
+                    "num": "96",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "speed": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "multiplier"
+                  }
+                }
+              },
+              "media_references": {
+                "A": {
+                  "OTIO_SCHEMA": "ExternalReference.1",
+                  "name": "",
+                  "target_url": "media/cafe-a.mov",
+                  "available_image_bounds": null,
+                  "available_range": {
+                    "OTIO_SCHEMA": "TimeRange.1",
+                    "start_time": {
+                      "OTIO_SCHEMA": "RationalTime.1",
+                      "rate": 24.0,
+                      "value": 0.0
+                    },
+                    "duration": {
+                      "OTIO_SCHEMA": "RationalTime.1",
+                      "rate": 24.0,
+                      "value": 96.0
+                    }
+                  },
+                  "metadata": {
+                    "p": {
+                      "definition": "cafe",
+                      "revision": 7,
+                      "member_id": "A",
+                      "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
+                      "frames": {
+                        "num": "96",
+                        "den": "1",
+                        "unit": "frames"
+                      }
+                    }
+                  }
+                }
+              },
+              "active_media_reference_key": "A"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "OTIO_SCHEMA": "Stack.1",
+      "name": "cafe@8",
+      "source_range": null,
+      "effects": [],
+      "markers": [],
+      "enabled": true,
+      "color": null,
+      "metadata": {
+        "p": {
+          "definition": "cafe",
+          "revision": 8,
+          "members": [
+            {
+              "id": "B",
+              "locator": "media/cafe-b.mov",
+              "digest": "sha256:6e3f79c2d7d25e288528ab6e60c4b823ff33f8be77169e774db00cd17c7be329",
+              "frames": {
+                "num": "96",
+                "den": "1",
+                "unit": "frames"
+              }
+            }
+          ]
+        }
+      },
+      "children": [
+        {
+          "OTIO_SCHEMA": "Track.1",
+          "name": "",
+          "source_range": null,
+          "effects": [],
+          "markers": [],
+          "enabled": true,
+          "color": null,
+          "metadata": {},
+          "kind": "Video",
+          "children": [
+            {
+              "OTIO_SCHEMA": "Clip.2",
+              "name": "c1",
+              "source_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "rate": 24.0,
+                  "value": 0.0
+                },
+                "duration": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "rate": 24.0,
+                  "value": 96.0
+                }
+              },
+              "effects": [],
+              "markers": [],
+              "enabled": true,
+              "color": null,
+              "metadata": {
+                "p": {
+                  "item_id": "c1",
+                  "kind": "clip",
+                  "member": "B",
+                  "in": {
+                    "num": "0",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "duration": {
+                    "num": "96",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "speed": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "multiplier"
+                  }
+                }
+              },
+              "media_references": {
+                "B": {
+                  "OTIO_SCHEMA": "ExternalReference.1",
+                  "name": "",
+                  "target_url": "media/cafe-b.mov",
+                  "available_image_bounds": null,
+                  "available_range": {
+                    "OTIO_SCHEMA": "TimeRange.1",
+                    "start_time": {
+                      "OTIO_SCHEMA": "RationalTime.1",
+                      "rate": 24.0,
+                      "value": 0.0
+                    },
+                    "duration": {
+                      "OTIO_SCHEMA": "RationalTime.1",
+                      "rate": 24.0,
+                      "value": 96.0
+                    }
+                  },
+                  "metadata": {
+                    "p": {
+                      "definition": "cafe",
+                      "revision": 8,
+                      "member_id": "B",
+                      "digest": "sha256:6e3f79c2d7d25e288528ab6e60c4b823ff33f8be77169e774db00cd17c7be329",
+                      "frames": {
+                        "num": "96",
+                        "den": "1",
+                        "unit": "frames"
+                      }
+                    }
+                  }
+                }
+              },
+              "active_media_reference_key": "B"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "OTIO_SCHEMA": "Stack.1",
+      "name": "score@1",
+      "source_range": null,
+      "effects": [],
+      "markers": [],
+      "enabled": true,
+      "color": null,
+      "metadata": {
+        "p": {
+          "definition": "score",
+          "revision": 1,
+          "members": [
+            {
+              "id": "S",
+              "locator": "media/score-s.wav",
+              "digest": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+              "samples": {
+                "num": "288000",
+                "den": "1",
+                "unit": "samples"
+              },
+              "sample_rate": 48000
+            }
+          ]
+        }
+      },
+      "children": [
+        {
+          "OTIO_SCHEMA": "Track.1",
+          "name": "",
+          "source_range": null,
+          "effects": [],
+          "markers": [],
+          "enabled": true,
+          "color": null,
+          "metadata": {},
+          "kind": "Audio",
+          "children": [
+            {
+              "OTIO_SCHEMA": "Clip.2",
+              "name": "c1",
+              "source_range": {
+                "OTIO_SCHEMA": "TimeRange.1",
+                "start_time": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "rate": 24.0,
+                  "value": 0.0
+                },
+                "duration": {
+                  "OTIO_SCHEMA": "RationalTime.1",
+                  "rate": 24.0,
+                  "value": 144.0
+                }
+              },
+              "effects": [],
+              "markers": [],
+              "enabled": true,
+              "color": null,
+              "metadata": {
+                "p": {
+                  "item_id": "c1",
+                  "kind": "clip",
+                  "member": "S",
+                  "in": {
+                    "num": "0",
+                    "den": "1",
+                    "unit": "samples"
+                  },
+                  "duration": {
+                    "num": "288000",
+                    "den": "1",
+                    "unit": "samples"
+                  },
+                  "speed": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "multiplier"
+                  }
+                }
+              },
+              "media_references": {
+                "S": {
+                  "OTIO_SCHEMA": "ExternalReference.1",
+                  "name": "",
+                  "target_url": "media/score-s.wav",
+                  "available_image_bounds": null,
+                  "available_range": {
+                    "OTIO_SCHEMA": "TimeRange.1",
+                    "start_time": {
+                      "OTIO_SCHEMA": "RationalTime.1",
+                      "rate": 24.0,
+                      "value": 0.0
+                    },
+                    "duration": {
+                      "OTIO_SCHEMA": "RationalTime.1",
+                      "rate": 24.0,
+                      "value": 144.0
+                    }
+                  },
+                  "metadata": {
+                    "p": {
+                      "definition": "score",
+                      "revision": 1,
+                      "member_id": "S",
+                      "digest": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+                      "samples": {
+                        "num": "288000",
+                        "den": "1",
+                        "unit": "samples"
+                      },
+                      "sample_rate": 48000
+                    }
+                  }
+                }
+              },
+              "active_media_reference_key": "S"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
