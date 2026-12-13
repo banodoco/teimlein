@@ -1,0 +1,16 @@
+{
+  "schema_version": 0,
+  "profile_id": "provisional.open-timeline/otio-profile@0",
+  "document": "document.json",
+  "registry": "registry.json",
+  "media": [
+    {
+      "locator": "media/plate-a.bin",
+      "digest": "sha256:f1bd78adfb0ee4896e1c1cdb784c482c22f03c61c1ad62518cee23b99f95524d"
+    },
+    {
+      "locator": "managed:relocatable-plate",
+      "digest": "sha256:1dc2b0f1e0736e49f27d9e783a683c3beff6c43f7ba32a527339e8ffc73abd30"
+    }
+  ]
+}

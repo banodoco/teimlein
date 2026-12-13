@@ -1,0 +1,900 @@
+{
+  "schema_version": 0,
+  "profile_id": "provisional.open-timeline/otio-profile@0",
+  "otio_version": "0.18.1",
+  "document_id": "doc/winter-handle",
+  "title": "Winter",
+  "clock": {
+    "fps": {
+      "num": "24",
+      "den": "1",
+      "unit": "frames_per_second"
+    },
+    "sample_rate": 48000
+  },
+  "definitions": [
+    {
+      "id": "title-card",
+      "revision": 1,
+      "members": [
+        {
+          "id": "title",
+          "locator": "media/text-winter.json",
+          "digest": "sha256:b8b67060f940e6d9253da1c40153e6deb38f94bcb60c4f2b1f2777ef73eae772",
+          "frames": {
+            "num": "144",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "title",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "144",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "snowfall",
+      "revision": 1,
+      "members": [
+        {
+          "id": "snow",
+          "locator": "media/snowfall.json",
+          "digest": "sha256:bf8e7754523dd9373b121baacccb0824693cee533ee2b974103df702430f50d3",
+          "frames": {
+            "num": "720",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "snow",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "720",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "window-reflections",
+      "revision": 3,
+      "members": [
+        {
+          "id": "glass",
+          "locator": "media/window-reflections.json",
+          "digest": "sha256:fb9f344586a5209cb42b1fee8222f5b5ae140709acee65fdec4592e51afd09e3",
+          "frames": {
+            "num": "384",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "glass",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "384",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "street",
+      "revision": 1,
+      "members": [
+        {
+          "id": "street-a",
+          "locator": "media/street-a.json",
+          "digest": "sha256:8fdd06ff99513b6283c2697e855189f3e344e3caa56663784b47da95efeadc71",
+          "frames": {
+            "num": "240",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "street-a",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "216",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "cafe",
+      "revision": 7,
+      "members": [
+        {
+          "id": "cafe-v7",
+          "locator": "media/cafe-v7.json",
+          "digest": "sha256:6a6d6a69faa84ad21c9f750d8ead745ffddbfc868beff7b13d1707726553c18c",
+          "frames": {
+            "num": "240",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "inside",
+            "kind": "clip",
+            "member": "cafe-v7",
+            "in": {
+              "num": "48",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "96",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "2",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          },
+          {
+            "item_id": "window-gap",
+            "kind": "gap",
+            "duration": {
+              "num": "24",
+              "den": "1",
+              "unit": "frames"
+            }
+          },
+          {
+            "item_id": "warm",
+            "kind": "clip",
+            "member": "cafe-v7",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "192",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "bus",
+      "revision": 1,
+      "members": [
+        {
+          "id": "bus-a",
+          "locator": "media/bus-a.json",
+          "digest": "sha256:d2fa6172e07423b4ee1f18c6a7a32e43366cd5b486d02d2c27961f823dc0b49c",
+          "frames": {
+            "num": "240",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "bus-a",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "240",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "winter-landscape",
+      "revision": 2,
+      "members": [
+        {
+          "id": "world",
+          "locator": "media/winter-landscape.json",
+          "digest": "sha256:97dd7b9ad3b55155def9102b895adb9efc5b1eff470b6bcd81b2bdef8e1d22e2",
+          "frames": {
+            "num": "720",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "world",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "720",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "score",
+      "revision": 1,
+      "members": [
+        {
+          "id": "music",
+          "locator": "media/score.json",
+          "digest": "sha256:cbaa553bc18519db4af4af8e2bfa0f92849a26aad7e85e1f17ee628ab509d4ce",
+          "samples": {
+            "num": "1440000",
+            "den": "1",
+            "unit": "samples"
+          },
+          "sample_rate": 48000
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "music",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "samples"
+            },
+            "duration": {
+              "num": "1440000",
+              "den": "1",
+              "unit": "samples"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "defaults": [
+    {
+      "definition": "title-card",
+      "family": "picture",
+      "revision": 1,
+      "member": "title"
+    },
+    {
+      "definition": "snowfall",
+      "family": "picture",
+      "revision": 1,
+      "member": "snow"
+    },
+    {
+      "definition": "window-reflections",
+      "family": "picture",
+      "revision": 3,
+      "member": "glass"
+    },
+    {
+      "definition": "street",
+      "family": "picture",
+      "revision": 1,
+      "member": "street-a"
+    },
+    {
+      "definition": "cafe",
+      "family": "picture",
+      "revision": 7,
+      "member": "cafe-v7"
+    },
+    {
+      "definition": "bus",
+      "family": "picture",
+      "revision": 1,
+      "member": "bus-a"
+    },
+    {
+      "definition": "winter-landscape",
+      "family": "picture",
+      "revision": 2,
+      "member": "world"
+    },
+    {
+      "definition": "score",
+      "family": "audio",
+      "revision": 1,
+      "member": "music"
+    }
+  ],
+  "film": {
+    "id": "W",
+    "duration": {
+      "num": "720",
+      "den": "1",
+      "unit": "frames"
+    },
+    "extensions": {
+      "teimlein.compose": {
+        "effects": [
+          {
+            "id": "grade",
+            "kind": "color-grade",
+            "family": "picture",
+            "target": {
+              "scope": "track",
+              "id": "picture"
+            },
+            "range": {
+              "start": {
+                "num": "0",
+                "den": "1",
+                "unit": "frames"
+              },
+              "duration": {
+                "num": "720",
+                "den": "1",
+                "unit": "frames"
+              }
+            },
+            "value": {
+              "keys": [
+                {
+                  "frame": {
+                    "num": "0",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "value": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "linear"
+                  }
+                },
+                {
+                  "frame": {
+                    "num": "48",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "value": {
+                    "num": "4",
+                    "den": "5",
+                    "unit": "linear"
+                  }
+                },
+                {
+                  "frame": {
+                    "num": "672",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "value": {
+                    "num": "4",
+                    "den": "5",
+                    "unit": "linear"
+                  }
+                },
+                {
+                  "frame": {
+                    "num": "720",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "value": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "linear"
+                  }
+                }
+              ]
+            },
+            "enabled": true
+          },
+          {
+            "id": "title-grade",
+            "kind": "color-grade",
+            "family": "picture",
+            "target": {
+              "scope": "track",
+              "id": "titles"
+            },
+            "range": {
+              "start": {
+                "num": "0",
+                "den": "1",
+                "unit": "frames"
+              },
+              "duration": {
+                "num": "720",
+                "den": "1",
+                "unit": "frames"
+              }
+            },
+            "value": {
+              "num": "1",
+              "den": "1",
+              "unit": "linear"
+            },
+            "enabled": false
+          }
+        ],
+        "transitions": [
+          {
+            "id": "arrive",
+            "kind": "dissolve",
+            "from": "W/picture/arrival",
+            "to": "W/picture/interior",
+            "handles": {
+              "from": {
+                "num": "24",
+                "den": "1",
+                "unit": "frames"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "tracks": [
+      {
+        "id": "background",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "landscape",
+            "kind": "use",
+            "definition": "winter-landscape",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "720",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      },
+      {
+        "id": "picture",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "arrival",
+            "kind": "use",
+            "definition": "street",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "192",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          },
+          {
+            "item_id": "interior",
+            "kind": "use",
+            "definition": "cafe",
+            "in": {
+              "num": "24",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "288",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          },
+          {
+            "item_id": "departure",
+            "kind": "use",
+            "definition": "bus",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "240",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      },
+      {
+        "id": "reflection",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "lead",
+            "kind": "gap",
+            "duration": {
+              "num": "192",
+              "den": "1",
+              "unit": "frames"
+            }
+          },
+          {
+            "item_id": "glass",
+            "kind": "use",
+            "definition": "window-reflections",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "384",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "extensions": {
+              "teimlein.compose": {
+                "opacity": {
+                  "num": "1",
+                  "den": "4",
+                  "unit": "linear"
+                },
+                "transform": {
+                  "position": {
+                    "keys": [
+                      {
+                        "frame": {
+                          "num": "0",
+                          "den": "1",
+                          "unit": "frames"
+                        },
+                        "value": [
+                          {
+                            "num": "4",
+                            "den": "1",
+                            "unit": "frames"
+                          },
+                          {
+                            "num": "0",
+                            "den": "1",
+                            "unit": "frames"
+                          }
+                        ]
+                      },
+                      {
+                        "frame": {
+                          "num": "288",
+                          "den": "1",
+                          "unit": "frames"
+                        },
+                        "value": [
+                          {
+                            "num": "0",
+                            "den": "1",
+                            "unit": "frames"
+                          },
+                          {
+                            "num": "0",
+                            "den": "1",
+                            "unit": "frames"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "foreground",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "snow",
+            "kind": "use",
+            "definition": "snowfall",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "720",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "extensions": {
+              "teimlein.compose": {
+                "opacity": {
+                  "num": "1",
+                  "den": "2",
+                  "unit": "linear"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "titles",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "lead",
+            "kind": "gap",
+            "duration": {
+              "num": "48",
+              "den": "1",
+              "unit": "frames"
+            }
+          },
+          {
+            "item_id": "title",
+            "kind": "use",
+            "definition": "title-card",
+            "name": "Winter",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "144",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "extensions": {
+              "teimlein.compose": {
+                "opacity": {
+                  "keys": [
+                    {
+                      "frame": {
+                        "num": "0",
+                        "den": "1",
+                        "unit": "frames"
+                      },
+                      "value": {
+                        "num": "0",
+                        "den": "1",
+                        "unit": "linear"
+                      }
+                    },
+                    {
+                      "frame": {
+                        "num": "24",
+                        "den": "1",
+                        "unit": "frames"
+                      },
+                      "value": {
+                        "num": "1",
+                        "den": "1",
+                        "unit": "linear"
+                      }
+                    },
+                    {
+                      "frame": {
+                        "num": "120",
+                        "den": "1",
+                        "unit": "frames"
+                      },
+                      "value": {
+                        "num": "1",
+                        "den": "1",
+                        "unit": "linear"
+                      }
+                    },
+                    {
+                      "frame": {
+                        "num": "144",
+                        "den": "1",
+                        "unit": "frames"
+                      },
+                      "value": {
+                        "num": "0",
+                        "den": "1",
+                        "unit": "linear"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "music",
+        "family": "audio",
+        "items": [
+          {
+            "item_id": "score",
+            "kind": "use",
+            "definition": "score",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "samples"
+            },
+            "duration": {
+              "num": "1440000",
+              "den": "1",
+              "unit": "samples"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "effects": [
+              {
+                "id": "unity",
+                "kind": "gain",
+                "family": "audio",
+                "value": {
+                  "num": "1",
+                  "den": "1",
+                  "unit": "linear"
+                },
+                "enabled": true
+              }
+            ],
+            "extensions": {
+              "acme.notes": {
+                "rough": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

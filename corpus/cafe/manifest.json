@@ -1,0 +1,83 @@
+{
+  "schema_version": 0,
+  "cases": [
+    {
+      "id": "cafe.basis",
+      "input": "inputs/basis.json",
+      "media": [
+        {
+          "path": "media/cafe-a.json",
+          "digest": "sha256:1c36fff967709befddfe6b84720e5f3a42e0f58535049b93a50aaa39224649d1"
+        },
+        {
+          "path": "media/cafe-b.json",
+          "digest": "sha256:1c36fff967709befddfe6b84720e5f3a42e0f58535049b93a50aaa39224649d1"
+        },
+        {
+          "path": "media/score-s.json",
+          "digest": "sha256:f24419f0892a341c2f7ae975289902ab1f08abc823a4e7581fa9d4354643ad18"
+        }
+      ],
+      "expected": "expected/basis.json"
+    },
+    {
+      "id": "cafe.trim",
+      "input": "inputs/basis.json",
+      "operations": "ops/trim.json",
+      "media": [
+        {
+          "path": "media/cafe-a.json",
+          "digest": "sha256:1c36fff967709befddfe6b84720e5f3a42e0f58535049b93a50aaa39224649d1"
+        },
+        {
+          "path": "media/cafe-b.json",
+          "digest": "sha256:1c36fff967709befddfe6b84720e5f3a42e0f58535049b93a50aaa39224649d1"
+        },
+        {
+          "path": "media/score-s.json",
+          "digest": "sha256:f24419f0892a341c2f7ae975289902ab1f08abc823a4e7581fa9d4354643ad18"
+        }
+      ],
+      "expected": "expected/trim.json"
+    },
+    {
+      "id": "cafe.pin",
+      "input": "inputs/trimmed.json",
+      "operations": "ops/pin.json",
+      "media": [
+        {
+          "path": "media/cafe-a.json",
+          "digest": "sha256:1c36fff967709befddfe6b84720e5f3a42e0f58535049b93a50aaa39224649d1"
+        },
+        {
+          "path": "media/cafe-b.json",
+          "digest": "sha256:1c36fff967709befddfe6b84720e5f3a42e0f58535049b93a50aaa39224649d1"
+        },
+        {
+          "path": "media/score-s.json",
+          "digest": "sha256:f24419f0892a341c2f7ae975289902ab1f08abc823a4e7581fa9d4354643ad18"
+        }
+      ],
+      "expected": "expected/pin.json"
+    },
+    {
+      "id": "duplicate.identical",
+      "input": "inputs/duplicate.json",
+      "media": [
+        {
+          "path": "media/cafe-a.json",
+          "digest": "sha256:1c36fff967709befddfe6b84720e5f3a42e0f58535049b93a50aaa39224649d1"
+        },
+        {
+          "path": "media/cafe-b.json",
+          "digest": "sha256:1c36fff967709befddfe6b84720e5f3a42e0f58535049b93a50aaa39224649d1"
+        },
+        {
+          "path": "media/score-s.json",
+          "digest": "sha256:f24419f0892a341c2f7ae975289902ab1f08abc823a4e7581fa9d4354643ad18"
+        }
+      ],
+      "expected": "expected/duplicate.json"
+    }
+  ]
+}

@@ -1,0 +1,251 @@
+{
+  "schema_version": 0,
+  "profile_id": "provisional.open-timeline/otio-profile@0",
+  "otio_version": "0.18.1",
+  "document_id": "doc/motion-world",
+  "title": "Motion world",
+  "clock": {
+    "fps": {"num": "24", "den": "1", "unit": "frames_per_second"},
+    "sample_rate": 48000
+  },
+  "definitions": [
+    {
+      "id": "village",
+      "revision": 1,
+      "members": [
+        {
+          "id": "world-plate",
+          "locator": "media/world-plate.mov",
+          "digest": "sha256:d277502e3cfdc2526865859268b436f3e8e8820515af129767b2a60b44e9c993",
+          "frames": {"num": "384", "den": "1", "unit": "frames"}
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "plate",
+            "kind": "clip",
+            "member": "world-plate",
+            "in": {"num": "0", "den": "1", "unit": "frames"},
+            "duration": {"num": "384", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "mink",
+      "revision": 1,
+      "members": [
+        {
+          "id": "performer",
+          "locator": "media/mink-sheets.mov",
+          "digest": "sha256:8c2231109e3e94dd50515a59ad4719a47985a9c1994acb4d71e43688b3c3a7dc",
+          "frames": {"num": "288", "den": "1", "unit": "frames"}
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "sheet",
+            "kind": "clip",
+            "member": "performer",
+            "in": {"num": "0", "den": "1", "unit": "frames"},
+            "duration": {"num": "288", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"}
+          }
+        ]
+      }
+    },
+    {
+      "id": "score",
+      "revision": 1,
+      "members": [
+        {
+          "id": "music",
+          "locator": "media/score.wav",
+          "digest": "sha256:5677302d2b533295b854c276b14f789d1dc53b52276e7a0a504c33c6c6577d5b",
+          "samples": {"num": "768000", "den": "1", "unit": "samples"},
+          "sample_rate": 48000
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "music",
+            "in": {"num": "0", "den": "1", "unit": "samples"},
+            "duration": {"num": "768000", "den": "1", "unit": "samples"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"}
+          }
+        ]
+      }
+    }
+  ],
+  "defaults": [
+    {"definition": "village", "family": "picture", "revision": 1, "member": "world-plate"},
+    {"definition": "mink", "family": "picture", "revision": 1, "member": "performer"},
+    {"definition": "score", "family": "audio", "revision": 1, "member": "music"}
+  ],
+  "film": {
+    "id": "C0",
+    "duration": {"num": "384", "den": "1", "unit": "frames"},
+    "tracks": [
+      {
+        "id": "picture",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "approach",
+            "kind": "use",
+            "definition": "village",
+            "in": {"num": "0", "den": "1", "unit": "frames"},
+            "duration": {"num": "192", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"},
+            "extensions": {
+              "vendor.producer": {
+                "required": true,
+                "producer": "example.world",
+                "schema_version": 0,
+                "ports": [
+                  {"name": "view", "version": 1, "family": "picture", "alpha": false, "audio": false, "sequence_only": true}
+                ],
+                "inputs": [],
+                "outputs": [
+                  {"name": "sequence", "version": 1, "family": "picture", "alpha": false, "audio": false, "sequence_only": true}
+                ],
+                "defaults": {"camera": "street-approach"},
+                "time_request": {
+                  "start": {"num": "0", "den": "1", "unit": "frames"},
+                  "duration": {"num": "192", "den": "1", "unit": "frames"},
+                  "access": "sequence"
+                },
+                "alpha": false,
+                "audio": false,
+                "sequence_only": true,
+                "proxy_policy": "never"
+              }
+            }
+          },
+          {
+            "item_id": "window",
+            "kind": "use",
+            "definition": "village",
+            "in": {"num": "96", "den": "1", "unit": "frames"},
+            "duration": {"num": "192", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"},
+            "extensions": {
+              "vendor.producer": {
+                "required": true,
+                "producer": "example.world",
+                "schema_version": 0,
+                "ports": [
+                  {"name": "view", "version": 1, "family": "picture", "alpha": false, "audio": false, "sequence_only": true}
+                ],
+                "inputs": [],
+                "outputs": [
+                  {"name": "sequence", "version": 1, "family": "picture", "alpha": false, "audio": false, "sequence_only": true}
+                ],
+                "defaults": {"camera": "cafe-window"},
+                "time_request": {
+                  "start": {"num": "96", "den": "1", "unit": "frames"},
+                  "duration": {"num": "192", "den": "1", "unit": "frames"},
+                  "access": "sequence"
+                },
+                "alpha": false,
+                "audio": false,
+                "sequence_only": true,
+                "proxy_policy": "never"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "foreground",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "lead",
+            "kind": "gap",
+            "duration": {"num": "48", "den": "1", "unit": "frames"}
+          },
+          {
+            "item_id": "performer",
+            "kind": "use",
+            "definition": "mink",
+            "in": {"num": "0", "den": "1", "unit": "frames"},
+            "duration": {"num": "288", "den": "1", "unit": "frames"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"},
+            "extensions": {
+              "vendor.producer": {
+                "required": true,
+                "producer": "example.mink",
+                "schema_version": 0,
+                "ports": [
+                  {"name": "performer", "version": 1, "family": "picture", "alpha": true, "audio": false, "sequence_only": false}
+                ],
+                "inputs": [
+                  {"name": "sprites", "family": "picture"}
+                ],
+                "outputs": [
+                  {"name": "frame", "version": 1, "family": "picture", "alpha": true, "audio": false, "sequence_only": false}
+                ],
+                "defaults": {
+                  "trajectory": {
+                    "space": "canvas-normalized",
+                    "interpolation": "ease-in-out",
+                    "points": [
+                      {"time": {"num": "0", "den": "1", "unit": "frames"}, "position": [{"num": "-9", "den": "1", "unit": "percent"}, {"num": "78", "den": "1", "unit": "percent"}]},
+                      {"time": {"num": "48", "den": "1", "unit": "frames"}, "position": [{"num": "44", "den": "1", "unit": "percent"}, {"num": "78", "den": "1", "unit": "percent"}]},
+                      {"time": {"num": "120", "den": "1", "unit": "frames"}, "position": [{"num": "85", "den": "1", "unit": "percent"}, {"num": "60", "den": "1", "unit": "percent"}]}
+                    ]
+                  },
+                  "cues": [
+                    {"time": {"num": "48", "den": "1", "unit": "frames"}, "duration": {"num": "24", "den": "1", "unit": "frames"}, "action": "wave"},
+                    {"time": {"num": "120", "den": "1", "unit": "frames"}, "duration": {"num": "12", "den": "1", "unit": "frames"}, "action": "jump"}
+                  ],
+                  "size_percent": 25
+                },
+                "time_request": {
+                  "start": {"num": "0", "den": "1", "unit": "frames"},
+                  "duration": {"num": "288", "den": "1", "unit": "frames"},
+                  "access": "direct"
+                },
+                "alpha": true,
+                "audio": false,
+                "sequence_only": false,
+                "proxy_policy": "never"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "music",
+        "family": "audio",
+        "items": [
+          {
+            "item_id": "score",
+            "kind": "use",
+            "definition": "score",
+            "in": {"num": "0", "den": "1", "unit": "samples"},
+            "duration": {"num": "768000", "den": "1", "unit": "samples"},
+            "speed": {"num": "1", "den": "1", "unit": "multiplier"},
+            "effects": [
+              {
+                "id": "unity",
+                "kind": "gain",
+                "family": "audio",
+                "value": {"num": "1", "den": "1", "unit": "linear"},
+                "enabled": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
+
