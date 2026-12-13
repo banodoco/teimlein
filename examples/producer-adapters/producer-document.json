@@ -1,0 +1,399 @@
+{
+  "schema_version": 0,
+  "profile_id": "provisional.open-timeline/otio-profile@0",
+  "otio_version": "0.18.1",
+  "document_id": "doc/cafe-twice",
+  "title": "Café twice",
+  "clock": {
+    "fps": {
+      "num": "24",
+      "den": "1",
+      "unit": "frames_per_second"
+    },
+    "sample_rate": 48000
+  },
+  "definitions": [
+    {
+      "id": "cafe",
+      "revision": 7,
+      "members": [
+        {
+          "id": "A",
+          "locator": "media/cafe-a.mov",
+          "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f",
+          "frames": {
+            "num": "96",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "A",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "96",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "cafe",
+      "revision": 8,
+      "members": [
+        {
+          "id": "B",
+          "locator": "media/cafe-b.mov",
+          "digest": "sha256:6e3f79c2d7d25e288528ab6e60c4b823ff33f8be77169e774db00cd17c7be329",
+          "frames": {
+            "num": "96",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "B",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "96",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "score",
+      "revision": 1,
+      "members": [
+        {
+          "id": "S",
+          "locator": "media/score-s.wav",
+          "digest": "sha256:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+          "samples": {
+            "num": "288000",
+            "den": "1",
+            "unit": "samples"
+          },
+          "sample_rate": 48000
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "S",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "samples"
+            },
+            "duration": {
+              "num": "288000",
+              "den": "1",
+              "unit": "samples"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "defaults": [
+    {
+      "definition": "cafe",
+      "family": "picture",
+      "revision": 8,
+      "member": "B"
+    },
+    {
+      "definition": "score",
+      "family": "audio",
+      "revision": 1,
+      "member": "S"
+    }
+  ],
+  "film": {
+    "id": "C0",
+    "duration": {
+      "num": "144",
+      "den": "1",
+      "unit": "frames"
+    },
+    "tracks": [
+      {
+        "id": "picture",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "u1",
+            "kind": "use",
+            "name": "Café",
+            "definition": "cafe",
+            "in": {
+              "num": "24",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "72",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "pins": [
+              {
+                "family": "picture",
+                "definition": "cafe",
+                "revision": 7,
+                "member": "A",
+                "digest": "sha256:7e3a7400e6b4ad374e557d1e808dd69a8d3a25f48bf413f9fee353bd42c46b8f"
+              }
+            ],
+            "extensions": {
+              "vendor.producer": {
+                "required": true,
+                "producer": "example.plain",
+                "schema_version": 0,
+                "ports": [
+                  {
+                    "name": "video",
+                    "version": 1,
+                    "family": "picture",
+                    "alpha": true
+                  },
+                  {
+                    "name": "sound",
+                    "version": 1,
+                    "family": "audio",
+                    "audio": true
+                  }
+                ],
+                "inputs": [
+                  {
+                    "name": "plate",
+                    "family": "picture"
+                  },
+                  {
+                    "name": "wash",
+                    "family": "picture"
+                  },
+                  {
+                    "name": "score",
+                    "family": "audio"
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "sequence",
+                    "version": 1,
+                    "family": "picture",
+                    "alpha": true,
+                    "sequence_only": true
+                  }
+                ],
+                "defaults": {
+                  "tint": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "alpha_value": 255,
+                  "audio_offset": 0
+                },
+                "time_request": {
+                  "start": {
+                    "num": "0",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "duration": {
+                    "num": "3",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "access": "sequence"
+                },
+                "alpha": true,
+                "audio": true,
+                "sequence_only": true,
+                "proxy_policy": "never"
+              }
+            }
+          },
+          {
+            "item_id": "u2",
+            "kind": "use",
+            "name": "Café",
+            "definition": "cafe",
+            "in": {
+              "num": "24",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "60",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "note": "two visits",
+            "extensions": {
+              "vendor.producer": {
+                "required": true,
+                "producer": "example.js",
+                "schema_version": 0,
+                "ports": [
+                  {
+                    "name": "video",
+                    "version": 1,
+                    "family": "picture",
+                    "alpha": true
+                  },
+                  {
+                    "name": "sound",
+                    "version": 1,
+                    "family": "audio",
+                    "audio": true
+                  }
+                ],
+                "inputs": [
+                  {
+                    "name": "plate",
+                    "family": "picture"
+                  },
+                  {
+                    "name": "wash",
+                    "family": "picture"
+                  },
+                  {
+                    "name": "score",
+                    "family": "audio"
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "sequence",
+                    "version": 1,
+                    "family": "picture",
+                    "alpha": true,
+                    "sequence_only": true
+                  }
+                ],
+                "defaults": {
+                  "tint": [
+                    0,
+                    0,
+                    0
+                  ],
+                  "alpha_value": 255,
+                  "audio_offset": 0
+                },
+                "time_request": {
+                  "start": {
+                    "num": "0",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "duration": {
+                    "num": "3",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "access": "sequence"
+                },
+                "alpha": true,
+                "audio": true,
+                "sequence_only": true,
+                "proxy_policy": "never"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "music",
+        "family": "audio",
+        "items": [
+          {
+            "item_id": "score",
+            "kind": "use",
+            "definition": "score",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "samples"
+            },
+            "duration": {
+              "num": "288000",
+              "den": "1",
+              "unit": "samples"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "effects": [
+              {
+                "id": "gain-score",
+                "kind": "gain",
+                "family": "audio",
+                "value": {
+                  "num": "1",
+                  "den": "1",
+                  "unit": "linear"
+                },
+                "enabled": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
