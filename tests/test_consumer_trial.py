@@ -135,8 +135,10 @@ def test_step4_stock_otio_library_when_installed():
         "background", "picture", "reflection", "foreground", "titles", "music"]
     assert [float(c.source_range.duration.value)
             for c in timeline.tracks[1]] == [192.0, 240.0, 240.0]
-    music = timeline.tracks["music"]
+    music = next(t for t in timeline.tracks if t.name == "music")
     assert float(music[0].source_range.duration.value) == 720.0
+    titles = next(t for t in timeline.tracks if t.name == "titles")
+    assert "Winter" in [c.name for c in titles]
     if hasattr(otio, "__version__"):
         print(f"OCD-11 stock OTIO version: {otio.__version__}")
 
@@ -151,15 +153,19 @@ def test_step5_required_producer_rejected(tmp_path):
     assert details["render_stderr"].startswith("UNSUPPORTED_PRODUCER")
 
 
-def test_step6_benchmark_clients_print_medians(tmp_path):
+def test_step6_benchmark_clients_print_medians(tmp_path, capsys):
     result = trial.benchmark(tmp_path / "bench", runs=7)
     medians = result["medians_ms"]
     assert medians["python_inspect_ms"] > 0
     assert medians["python_batch_ms"] > 0
     assert result["parity"]["python_batch_windows_match_consumer"] is True
     # Printed numbers are the hosted-CI different-environment record.
-    print(f"OCD-11 benchmark medians_ms={json.dumps(medians)} "
-          f"runs=7 python={result['python']} node={result['node']}")
+    # capsys.disabled() bypasses pytest capture (focused_proof runs
+    # without -s), so the OCD11-BENCH line reaches the hosted log.
+    with capsys.disabled():
+        print(f"OCD11-BENCH medians_ms={json.dumps(medians)} "
+              f"runs=7 python={result['python']} node={result['node']}",
+              flush=True)
     if NODE is None:
         pytest.skip("node absent: TypeScript client cases skipped")
     assert medians["typescript_inspect_ms"] > 0

@@ -388,8 +388,35 @@ python3 -m pytest -q tests/test_consumer_trial.py
   identity) requires the profile reader over
   `metadata.p` (Section 5.2). A stock reader alone
   recovers only the losses below.
+- Stock-reader provenance (step 4): the JSON details
+  above were produced by the consumer's own stdlib JSON
+  walker (`consumer.stock_otio_outline`, step 4 here).
+  Each recovered fact was also checked against real
+  stock OTIO 0.18.1 run locally in a venv
+  (`test_step4_stock_otio_library_when_installed`):
+  - Timeline name `W`: walker and real OTIO 0.18.1.
+  - Track order background, picture, reflection,
+    foreground, titles, music: walker and real OTIO 0.18.1.
+  - Music native duration 720.0: walker and real OTIO
+    0.18.1 (track found by iterating `timeline.tracks`
+    and matching `.name`; string indexing fails there).
+  - Interior native range 0..240 (duration 240.0):
+    walker and real OTIO 0.18.1 (picture durations
+    192/240/240).
+  - Titles clip native name `Winter`: walker and real
+    OTIO 0.18.1.
+  - Definition stack names seen natively: walker
+    (`definition_stacks_stock_sees`); real OTIO 0.18.1
+    collection children carry the same stack names.
 
 ## Losses (stock OTIO reader, step 4)
+
+Re-checked against real stock OTIO 0.18.1 (run locally
+in a venv): every native-field claim below holds under
+the real library as well as under the walker
+(`consumer.stock_otio_outline`); the metadata-only facts
+sit under `metadata.p` in both readers. The last bullet
+is step 3 renderer behaviour, not a stock-reader fact.
 
 - Music placed duration: stock recovers native 720.0
   frames; the authored 1440000 samples exist only in
@@ -416,9 +443,10 @@ python3 -m pytest -q tests/test_consumer_trial.py
 - python_batch_ms: 75.5 ms
 - typescript_inspect_ms: 85.2 ms
 - typescript_batch_ms: 99.5 ms
-- The pytest benchmark test prints these medians on every
-  run, so the hosted CI run records them as the
-  different-environment measurement.
+- The pytest benchmark test emits these medians with
+  `capsys.disabled()` under the `OCD11-BENCH` marker,
+  so they reach the hosted CI log even without `-s`.
+- Hosted (different environment): see run <to be recorded by orchestrator>
 
 ## Unresolved findings (8)
 
