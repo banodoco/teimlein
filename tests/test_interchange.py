@@ -721,6 +721,52 @@ def test_foreign_native_metadata_on_gap_track_timeline_is_refused():
             op.read_profile(profile)
 
 
+def test_foreign_native_metadata_on_stack_is_refused():
+    profile = op.write_profile(load(CAFE_BASIS))
+    stack = profile["children"][0]["tracks"]
+    assert stack["OTIO_SCHEMA"] == "Stack.1"
+    stack["metadata"]["resolve"] = {"source": "foreign"}
+    diags = op.check_profile(profile)
+    assert [(d["stage"], d["code"]) for d in diags] == [
+        ("operation", "PRESERVATION_REQUIRED")]
+    assert diags[0]["path"].endswith("/metadata/resolve")
+    with pytest.raises(op.ProfileError) as caught:
+        op.read_profile(profile)
+    assert caught.value.code == "PRESERVATION_REQUIRED"
+    assert op.readable_cut(profile)["editable"] is False
+
+
+def test_foreign_native_metadata_on_serializable_collection_is_refused():
+    profile = op.write_profile(load(CAFE_BASIS))
+    assert profile["OTIO_SCHEMA"] == "SerializableCollection.1"
+    profile["metadata"]["resolve"] = {"source": "foreign"}
+    diags = op.check_profile(profile)
+    assert [(d["stage"], d["code"]) for d in diags] == [
+        ("operation", "PRESERVATION_REQUIRED")]
+    assert diags[0]["path"] == "metadata/resolve"
+    with pytest.raises(op.ProfileError) as caught:
+        op.read_profile(profile)
+    assert caught.value.code == "PRESERVATION_REQUIRED"
+    assert op.readable_cut(profile)["editable"] is False
+
+
+def test_foreign_native_metadata_on_external_reference_is_refused():
+    profile = op.write_profile(load(CAFE_BASIS))
+    clip = clip_of(track_named(profile, "picture"), 0)
+    ref = clip["media_references"]["A"]
+    assert ref["OTIO_SCHEMA"] == "ExternalReference.1"
+    ref["metadata"]["resolve"] = {"source": "foreign"}
+    diags = op.check_profile(profile)
+    assert [(d["stage"], d["code"]) for d in diags] == [
+        ("operation", "PRESERVATION_REQUIRED")]
+    assert diags[0]["path"].endswith("/metadata/resolve")
+    assert "media_references" in diags[0]["path"]
+    with pytest.raises(op.ProfileError) as caught:
+        op.read_profile(profile)
+    assert caught.value.code == "PRESERVATION_REQUIRED"
+    assert op.readable_cut(profile)["editable"] is False
+
+
 def test_otio_cli_output_exists_refused_unless_overwrite(tmp_path):
     out = tmp_path / "winter.otio"
     out.write_text("keep me", encoding="utf-8")

@@ -27,17 +27,19 @@ publishing (not for building or reviewing this candidate).
   per file. No `__pycache__` or `.pyc` file is included.
 - Package metadata in `pyproject.toml`: name `open-timeline`,
   provisional version `0.0.0.dev0`, Python >=3.12, no runtime
-  dependencies (standard library only), Apache-2.0 licence text for
-  the code (see `LICENSE.md` and `LICENSES/` for code, prose and
-  synthetic-media terms), and no console entry point. The CLI is
-  `python3 -m open_timeline.<module>` as documented.
+  dependencies (standard library only), the SPDX licence expression
+  `Apache-2.0 AND CC-BY-4.0 AND CC0-1.0` (Apache-2.0 code, CC-BY-4.0
+  prose, CC0 media; see `LICENSE.md` and `LICENSES/`), and no console
+  entry point. The CLI is `python3 -m open_timeline.<module>` as
+  documented. The manifest likewise records all three licences in
+  its `licences` field.
 - A manifest (`release/MANIFEST.json`) recording the candidate git
   commit, `schema_version` 0, `profile_id`
   `provisional.open-timeline/otio-profile@0`, `otio_version` 0.18.1,
   the archive SHA-256, the supported-platform claims copied verbatim
   from `docs/RELEASE-CHECKLIST.md` (no new claims), the open
   limitations copied from `docs/COMPATIBILITY.md` (UF-6 and items
-  (a)-(l)), and the corpus media digests from
+  (a)-(o)), and the corpus media digests from
   `corpus/cafe/manifest.json`.
 
 ## What the candidate is not
@@ -79,7 +81,17 @@ python3 tools/build_release.py --commit "$(git rev-parse HEAD)"
 ```
 
 The commit is passed in and checked against `git rev-parse HEAD`;
-a mismatch refuses the build. Output: `release/MANIFEST.json` and
+a mismatch refuses the build (non-zero exit). All archive bytes are
+taken from that commit itself (`git ls-tree` computes the include
+set from the commit tree and `git show` reads each file's bytes),
+and the manifest facts read from the tree (identity constants, the
+pyproject check, the platform claims, the open limitations and the
+corpus digests) are likewise read from the commit's bytes — never
+from the working tree. A modified or deleted tracked file therefore
+contributes its committed bytes, an untracked file under an included
+pattern is excluded, and the manifest can never name a commit its
+bytes do not come from. For a clean tree this reproduces the archive
+byte for byte. Output: `release/MANIFEST.json` and
 `release/open-timeline-0.0.0.dev0.tar.gz`. The builder prints a
 JSON summary with the archive SHA-256.
 
@@ -111,8 +123,14 @@ manifest). It prints one machine-readable JSON result.
 A missing Node or `opentimelineio` is a recorded skip in that
 result, never a pass. `--quick` runs a small fast subset (no fresh
 venv, no full suite) and is what the unit tests in
-`tests/test_release_candidate.py` exercise; the full replay above
-is the hosted-workflow command.
+`tests/test_release_candidate.py` exercise. The full replay above
+is run by the maintainer or orchestrator on a host with none of the
+project state carried over — no workflow runs it — and its first
+recorded run was on the orchestrator's container, not a hosted
+runner (see the evidence table below). Its `git rev-parse` step is
+a recorded skip unless the extracted tree itself contains a `.git`
+(the archive has none), so a work directory inside some other
+checkout can never pass that step falsely.
 
 ## Open owner decisions before publishing
 
@@ -142,19 +160,19 @@ appointments and separately authorizes publication.
 
 ## Evidence: clean-host run (recorded by orchestrator)
 
-The table below is filled by the orchestrator after the hosted
-clean-host run. No values are invented here.
+The table below records the first full replay run, on the
+orchestrator's container — not a hosted runner. No values beyond
+that run's record are stated here.
 
 | Evidence | Recorded value |
 | --- | --- |
-| Candidate git commit (`git rev-parse HEAD`) | recorded by orchestrator |
-| Archive SHA-256 | recorded by orchestrator |
-| Manifest SHA-256 | recorded by orchestrator |
-| Host (OS, CPU) | recorded by orchestrator |
-| Python version | recorded by orchestrator |
-| Pinned test requirements installed in fresh venv | recorded by orchestrator |
-| Full suite result (`python3 -m pytest -q`) | recorded by orchestrator |
-| Corpus replay result | recorded by orchestrator |
-| Node version / TypeScript parity result (or recorded skip) | recorded by orchestrator |
-| `opentimelineio` version probe (or recorded skip) | recorded by orchestrator |
-| Replay result JSON (`ok`, per-command statuses) | recorded by orchestrator |
+| Host | orchestrator container (Linux, not a hosted runner) |
+| Candidate commit | `3b7e69e14255fef4b5075358011ea3ca831db9c6` (OCD-11c), rebuilt from a fresh clone |
+| Hashes | verified (archive SHA-256 and every per-file SHA-256 against the manifest) |
+| Test environment | fresh venv with pinned requirements (`tools/proof-requirements.txt`) |
+| Full suite (`python3 -m pytest -q`) | passed in the extracted tree |
+| Node | Node 22 present |
+| Stock OpenTimelineIO | stock OpenTimelineIO not installed (recorded as a skip, not a pass) |
+| `git rev-parse` step | skipped (archive has no .git) |
+
+the final candidate commit must be rebuilt and replayed again; this table is for the OCD-11c run

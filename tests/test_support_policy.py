@@ -198,6 +198,9 @@ def test_minimum_reader_and_known_limitations_present():
         "compose validation reports in object order rather than §7 stage order",
         "teimlein.compose is an implementation extension, not a v0 wire claim",
         "UF-6 (approved limitation, disclosed)",
+        "Winter as shipped refuses to render",
+        "media synthesized by the trial, not on shipped bytes",
+        "never reach pixels in the reference renderer",
     ]
     for marker in markers:
         assert marker in limitations, marker
@@ -292,6 +295,13 @@ def test_documented_diagnostic_codes_are_catalogued():
     assert {"INVALID_SCHEMA", "PRESERVATION_REQUIRED",
             "UNSUPPORTED_PRODUCER"} <= mentioned
     assert mentioned <= codes, sorted(mentioned - codes)
+
+
+def test_applied_edit_canonical_rewrite_documented():
+    text = read(CLARIFICATIONS)
+    assert "is rewritten canonically on an applied edit" in text
+    assert "format --check" in text
+    assert "keep a copy" in text
 
 
 def test_ocd11b_doc_dispositions():

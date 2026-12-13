@@ -685,6 +685,33 @@ def test_cli_dry_run_applied_refused_and_batch(tmp_path):
     assert final.read_text(encoding="utf-8") == rewritten.decode("utf-8")
 
 
+def test_applied_edit_rewrites_noncanonical_input_canonically(tmp_path):
+    # Documented in docs/CLARIFICATIONS.md Section 7: an applied
+    # edit writes the canonical text over the whole document, so a
+    # hand-laid-out input is rewritten canonically (semantics kept).
+    doc = tmp_path / "hand-laid.json"
+    hand_laid = json.dumps(read(BASIS), indent=4)
+    assert hand_laid != text.format_document(read(BASIS))
+    doc.write_text(hand_laid, encoding="utf-8")
+    ops = tmp_path / "trim.json"
+    ops.write_text(json.dumps(read(TRIM)), encoding="utf-8")
+
+    dry = run_cli(str(doc), "--ops", str(ops), "--dry-run", "--json")
+    assert dry.returncode == 0, dry.stderr
+    assert doc.read_text(encoding="utf-8") == hand_laid
+
+    applied = run_cli("batch", str(doc), stdin=json.dumps(trim_request()))
+    assert applied.returncode == 0, applied.stderr
+    expected_document = edit.apply(BASIS, read(TRIM)).document
+    expected_text = text.format_document(expected_document)
+    assert doc.read_text(encoding="utf-8") == expected_text
+    assert doc.read_bytes() != hand_laid.encode("utf-8")
+    # Semantics are kept: the rewritten file is the applied document.
+    assert json.loads(doc.read_text(encoding="utf-8")) == expected_document
+    # The rewrite is canonical, so formatting it again is a fixed point.
+    assert text.format_text(expected_text) == expected_text
+
+
 @pytest.mark.parametrize("fault", [
     "duplicate key", "NaN", "Infinity"])
 def test_cli_refuses_duplicate_keys_and_nonfinite_numbers(fault, tmp_path):
