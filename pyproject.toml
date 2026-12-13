@@ -18,12 +18,21 @@ version = "0.0.0.dev0"
 description = "Provisional editable timeline format (schema_version 0, provisional.open-timeline/otio-profile@0) with a standard-library-only reference implementation"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Apache-2.0" }
+license = { text = "Apache-2.0 AND CC-BY-4.0 AND CC0-1.0" }
 dependencies = []
 
 # Code is Apache-2.0; specification prose and documentation are
 # CC-BY-4.0 and synthetic fixtures/sample media are CC0-1.0. See
 # LICENSE.md and the LICENSES/ texts, which ship in the candidate.
+# The licence table form above is the form the declared
+# setuptools>=61 level supports (the PEP 639 string form and the
+# license-files key need setuptools>=77, which is not declared);
+# the SPDX expression in it names all three licences. The same
+# three licences are recorded machine-readably below and in the
+# candidate manifest's licences field (tools/build_release.py).
+
+[tool.open-timeline]
+licences = ["Apache-2.0", "CC-BY-4.0", "CC0-1.0"]
 
 [tool.setuptools.packages.find]
 include = ["open_timeline*"]

@@ -281,6 +281,18 @@ same list as its gate. Sources name the code that exhibits the limit.
   `interior` shot and the `glass` reflection. The 2x interior
   mapping is verified via compose and resolve, not via rendered
   pixels (`open_timeline/compose.py`).
+- (m) Winter as shipped refuses to render because its
+  `corpus/winter/media/*.json` members are descriptors, not bytes
+  (`open_timeline/render.py` needs media bytes for the members the
+  Winter film references).
+- (n) the independent consumer's Winter render ran on
+  media synthesized by the trial, not on shipped bytes, so it is
+  not evidence that the shipped Winter corpus renders as shipped.
+- (o) the `teimlein.compose` grade, dissolve, opacity and transform
+  facts never reach pixels in the reference renderer; they appear
+  only as loss notices (`open_timeline/render.py` records loss
+  notices for `teimlein.compose` extension facts and does not
+  interpret their values).
 
 
 

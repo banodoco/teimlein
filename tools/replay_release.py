@@ -24,8 +24,10 @@ Usage::
     python3 tools/replay_release.py --archive release/open-timeline-0.0.0.dev0.tar.gz --manifest release/MANIFEST.json
 
 ``--quick`` runs a small fast subset (no fresh venv, no full suite)
-for unit tests; the full replay is the default hosted workflow.
-Standard library only.
+for unit tests. The full replay is run by the maintainer or
+orchestrator on a host with none of the project state; its first
+recorded run was on the orchestrator's container, not a hosted
+runner. Standard library only.
 """
 
 from __future__ import annotations
@@ -192,6 +194,17 @@ def _otio_entry(python_exe: str, expected_version: str, src: Path) -> dict:
 
 def _git_entry(manifest: dict, src: Path) -> dict:
     commit = manifest.get("candidate_commit", "")
+    # Only the extracted tree's own checkout counts: when --work-dir
+    # sits inside some other checkout, `git rev-parse HEAD` there
+    # would find that checkout's HEAD and could pass falsely against
+    # the manifest. The candidate archive has no .git, so this is a
+    # recorded skip unless <src>/.git itself exists.
+    if not (Path(src) / ".git").exists():
+        return _entry("git rev-parse HEAD", "skip",
+                      "extracted tree has no .git of its own; candidate "
+                      f"commit recorded in manifest as {commit} "
+                      "(not verified by this step)",
+                      command=["git", "rev-parse", "HEAD"])
     entry = run_command("git rev-parse HEAD",
                         ["git", "rev-parse", "HEAD"], src, timeout=60)
     if entry["status"] == "fail":

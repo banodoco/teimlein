@@ -147,3 +147,20 @@ dissolve, `arrival` (window [0, 192)) is listed at frame 192 with
 that frame. Readers that need the window fact use
 `in_placement_window` and `handle_local`; ignoring `role` changes
 no placement, weight or source index.
+
+## 7. An applied edit rewrites the document canonically
+
+`python3 -m open_timeline.edit` writes the canonical text over the
+whole document after an accepted batch
+(`edit._write_atomic(path, result.text)` in
+`open_timeline/edit.py`). An applied edit rewrites the whole
+document in canonical form: a hand-laid-out document
+is rewritten canonically on an applied edit, while its semantics
+are kept — the rewrite changes layout only (key order,
+indentation and spacing),
+never the document's meaning, and a refused batch leaves the file
+byte for byte unchanged. Run
+`python3 -m open_timeline.text format --check` (the `format`
+subcommand's `--check` mode) before editing, and keep a copy of the
+file if its layout matters to you, because that layout is not
+preserved across an applied edit.

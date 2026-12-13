@@ -115,3 +115,6 @@ not claim a freeze or a release that depends on an open item.
 - (k) compose validation reports in object order rather than §7 stage order (`open_timeline/compose.py`)
 - (l) teimlein.compose is an implementation extension, not a v0 wire claim (`open_timeline/compose.py`)
 - UF-6 (approved limitation, disclosed): Winter's `foreground` snow track occludes the 2x interior and glass reflection in a composite render; the 2x mapping is verified via compose and resolve (`open_timeline/compose.py`)
+- (m) Winter as shipped refuses to render because its `corpus/winter/media/*.json` members are descriptors, not bytes (`open_timeline/render.py`)
+- (n) the independent consumer's Winter render ran on media synthesized by the trial, not on shipped bytes
+- (o) the `teimlein.compose` grade, dissolve, opacity and transform facts never reach pixels in the reference renderer; they appear only as loss notices (`open_timeline/render.py`)

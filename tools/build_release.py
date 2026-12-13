@@ -15,14 +15,23 @@ Usage::
 
 The candidate commit is passed in and checked against
 ``git rev-parse HEAD`` in the source root; a mismatch refuses the
-build. The manifest records the candidate commit, the frozen
-``schema_version`` / ``profile_id`` / ``otio_version`` (read from
-``open_timeline/identity.py``), the per-file SHA-256 list, the archive
-SHA-256, the supported-platform claims copied verbatim from
-``docs/RELEASE-CHECKLIST.md``, the open limitations copied from
-``docs/COMPATIBILITY.md`` (UF-6 and items (a)-(l)), and the corpus
-media digests from ``corpus/*/manifest.json``. No new platform claim
-is invented here.
+build (non-zero exit). All archive bytes are taken from that commit
+itself (``git ls-tree`` for the include set, ``git show`` for each
+file's bytes), never from the working tree, so the manifest can
+never name a commit its bytes do not come from: a modified or
+deleted tracked file contributes its committed bytes, and an
+untracked file never enters the archive because the include set is
+computed from the commit tree. The manifest facts read from the
+tree (identity constants, the pyproject check, the platform claims,
+the open limitations and the corpus digests) are likewise read from
+the commit's bytes. The manifest records the candidate commit, the
+frozen ``schema_version`` / ``profile_id`` / ``otio_version`` (read
+from ``open_timeline/identity.py``), the per-file SHA-256 list, the
+archive SHA-256, the three licences, the supported-platform claims
+copied verbatim from ``docs/RELEASE-CHECKLIST.md``, the open
+limitations copied from ``docs/COMPATIBILITY.md`` (UF-6 and items
+(a)-(o)), and the corpus media digests from
+``corpus/*/manifest.json``. No new platform claim is invented here.
 """
 
 from __future__ import annotations
@@ -45,6 +54,9 @@ PACKAGE_VERSION = "0.0.0.dev0"
 ARCHIVE_FORMAT = "tar.gz"
 FIXED_MTIME = 0
 FIXED_MODE = 0o644
+# Code (Apache-2.0), prose (CC-BY-4.0) and synthetic media (CC0-1.0);
+# see LICENSE.md and LICENSES/, which ship in the candidate.
+LICENCES = ["Apache-2.0", "CC-BY-4.0", "CC0-1.0"]
 
 # The recorded include list: exactly these files enter the candidate.
 INCLUDE_PATTERNS = [
@@ -129,9 +141,73 @@ def git_head(root: Path) -> str:
     return proc.stdout.strip()
 
 
-def _identity_constants(root: Path) -> dict:
+def _git_bytes(root: Path, args: list[str]) -> bytes:
+    proc = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"git {' '.join(args[:2])} failed: "
+            f"{proc.stderr.decode('utf-8', 'replace').strip()}")
+    return proc.stdout
+
+
+def _matches_include(rel: str) -> bool:
+    """True when POSIX path ``rel`` is selected by INCLUDE_PATTERNS."""
+    for pattern in INCLUDE_PATTERNS:
+        if pattern.endswith("/**"):
+            base = pattern[:-3]
+            if rel == base or rel.startswith(base + "/"):
+                return True
+        elif "*" in pattern:
+            directory, _, name_pattern = pattern.rpartition("/")
+            parent = rel.rpartition("/")[0]
+            if directory:
+                if parent != directory:
+                    continue
+            elif parent:
+                continue
+            if fnmatch.fnmatchcase(Path(rel).name, name_pattern):
+                return True
+        elif rel == pattern:
+            return True
+    return False
+
+
+def expand_include_from_commit(root: Path, commit: str) -> list[str]:
+    """Sorted paths selected by INCLUDE_PATTERNS in ``commit``'s tree.
+
+    The include set is computed from the commit itself (``git
+    ls-tree``), never from the working tree, so untracked files are
+    excluded and deleted tracked files are still included.
+    """
+    raw = _git_bytes(root, ["ls-tree", "-r", "-z", "--name-only", commit])
+    present = [p for p in raw.decode("utf-8").split("\0") if p]
+    present_set = set(present)
+    for pattern in INCLUDE_PATTERNS:
+        if "*" not in pattern and pattern not in present_set:
+            raise RuntimeError(
+                f"include pattern {pattern!r}: no such file in commit {commit}")
+    return sorted(rel for rel in present
+                  if _matches_include(rel) and not _is_excluded(Path(rel)))
+
+
+def commit_bytes(root: Path, commit: str, rel_paths: list[str]) -> dict:
+    """Bytes of each path as recorded in ``commit`` (``git show``)."""
+    blobs = {}
+    for rel in rel_paths:
+        blobs[rel] = _git_bytes(root, ["show", f"{commit}:{rel}"])
+    return blobs
+
+
+def _blob_text(root: Path, rel: str, blobs) -> str:
+    if blobs is not None and rel in blobs:
+        return blobs[rel].decode("utf-8")
+    return (Path(root) / rel).read_text(encoding="utf-8")
+
+
+def _identity_constants(root: Path, blobs=None) -> dict:
     """Frozen version constants from open_timeline/identity.py (AST only)."""
-    tree = ast.parse((root / "open_timeline" / "identity.py").read_text(encoding="utf-8"))
+    tree = ast.parse(_blob_text(root, "open_timeline/identity.py", blobs))
     values = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 \
@@ -144,8 +220,8 @@ def _identity_constants(root: Path) -> dict:
     return values
 
 
-def _check_pyproject(root: Path) -> None:
-    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+def _check_pyproject(root: Path, blobs=None) -> None:
+    data = tomllib.loads(_blob_text(root, "pyproject.toml", blobs))
     project = data.get("project", {})
     if project.get("name") != PACKAGE_NAME or project.get("version") != PACKAGE_VERSION:
         raise RuntimeError(
@@ -176,7 +252,7 @@ def parse_platform_claims(checklist_text: str) -> list[dict]:
 
 
 def parse_limitations(compat_text: str) -> list[str]:
-    """Open limitation items ((a)-(l) and UF-6) copied from COMPATIBILITY.md."""
+    """Open limitation items ((a)-(o) and UF-6) copied from COMPATIBILITY.md."""
     start = compat_text.index("## Known limitations")
     section = compat_text[start:]
     lines = section.splitlines()[1:]
@@ -204,26 +280,46 @@ def parse_limitations(compat_text: str) -> list[str]:
     return items
 
 
-def corpus_media_digests(root: Path) -> list[dict]:
-    """Corpus media digests copied from corpus/*/manifest.json files."""
+def corpus_media_digests(root: Path, blobs=None) -> list[dict]:
+    """Corpus media digests copied from corpus/*/manifest.json files.
+
+    With ``blobs`` (the candidate commit's bytes) the manifests are
+    read from there; otherwise from the working tree under ``root``.
+    """
+    if blobs is not None:
+        rels = sorted(rel for rel in blobs
+                      if len(Path(rel).parts) == 3
+                      and Path(rel).parts[0] == "corpus"
+                      and Path(rel).name == "manifest.json")
+        texts = {rel: blobs[rel].decode("utf-8") for rel in rels}
+    else:
+        texts = {p.relative_to(root).as_posix():
+                 p.read_text(encoding="utf-8")
+                 for p in sorted(Path(root).glob("corpus/*/manifest.json"))}
+        rels = sorted(texts)
     groups = []
-    for manifest_path in sorted(Path(root).glob("corpus/*/manifest.json")):
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    for rel in rels:
+        data = json.loads(texts[rel])
         media = []
         for case in data.get("cases", []):
             for entry in case.get("media", []):
                 media.append({"case": case.get("id"), "path": entry.get("path"),
                               "digest": entry.get("digest")})
         groups.append({
-            "corpus": manifest_path.parent.name,
-            "manifest": manifest_path.relative_to(root).as_posix(),
+            "corpus": Path(rel).parent.name,
+            "manifest": rel,
             "media": media,
         })
     return groups
 
 
-def build_archive(root: Path, rel_paths: list[str], out_path: Path) -> None:
-    """Write the deterministic .tar.gz candidate archive."""
+def build_archive(root: Path, rel_paths: list[str], out_path: Path,
+                  blobs=None) -> None:
+    """Write the deterministic .tar.gz candidate archive.
+
+    Entry bytes come from ``blobs`` when given (the candidate
+    commit's bytes), otherwise from the working tree under ``root``.
+    """
     root = Path(root)
     top = f"{PACKAGE_NAME}-{PACKAGE_VERSION}"
     raw = io.BytesIO()
@@ -232,7 +328,7 @@ def build_archive(root: Path, rel_paths: list[str], out_path: Path) -> None:
         with tarfile.open(fileobj=gz, mode="w",
                           format=tarfile.USTAR_FORMAT) as tar:
             for rel in rel_paths:
-                data = (root / rel).read_bytes()
+                data = blobs[rel] if blobs is not None else (root / rel).read_bytes()
                 info = tarfile.TarInfo(name=f"{top}/{rel}")
                 info.size = len(data)
                 info.mtime = FIXED_MTIME
@@ -254,20 +350,26 @@ def build_candidate(root: Path, out_dir: Path, commit: str) -> dict:
     if commit.strip() != head:
         raise RuntimeError(
             f"candidate commit {commit.strip()!r} != git rev-parse HEAD {head!r}")
-    _check_pyproject(root)
-    constants = _identity_constants(root)
-    rel_paths = expand_include(root)
+    commit = commit.strip()
+    # Include set and bytes come from the commit itself, so a dirty
+    # working tree (modified, deleted or untracked files) can never
+    # put bytes into the archive that the manifest's commit does not
+    # name. This also reproduces the clean-tree archive byte for byte.
+    rel_paths = expand_include_from_commit(root, commit)
     if not rel_paths:
         raise RuntimeError("include list expanded to no files")
+    blobs = commit_bytes(root, commit, rel_paths)
+    _check_pyproject(root, blobs)
+    constants = _identity_constants(root, blobs)
     out_dir.mkdir(parents=True, exist_ok=True)
     archive_name = f"{PACKAGE_NAME}-{PACKAGE_VERSION}.{ARCHIVE_FORMAT}"
     archive_path = out_dir / archive_name
-    build_archive(root, rel_paths, archive_path)
+    build_archive(root, rel_paths, archive_path, blobs=blobs)
     files = []
     for rel in rel_paths:
-        path = root / rel
-        files.append({"path": rel, "sha256": sha256_file(path),
-                      "size": path.stat().st_size})
+        data = blobs[rel]
+        files.append({"path": rel, "sha256": sha256_bytes(data),
+                      "size": len(data)})
     manifest = {
         "unpublished": True,
         "name": PACKAGE_NAME,
@@ -280,12 +382,13 @@ def build_candidate(root: Path, out_dir: Path, commit: str) -> dict:
                     "sha256": sha256_file(archive_path),
                     "size": archive_path.stat().st_size},
         "include_patterns": list(INCLUDE_PATTERNS),
+        "licences": list(LICENCES),
         "files": files,
         "supported_platforms": parse_platform_claims(
-            (root / "docs" / "RELEASE-CHECKLIST.md").read_text(encoding="utf-8")),
+            _blob_text(root, "docs/RELEASE-CHECKLIST.md", blobs)),
         "open_limitations": parse_limitations(
-            (root / "docs" / "COMPATIBILITY.md").read_text(encoding="utf-8")),
-        "corpus_media": corpus_media_digests(root),
+            _blob_text(root, "docs/COMPATIBILITY.md", blobs)),
+        "corpus_media": corpus_media_digests(root, blobs),
         "determinism": {"mtime": FIXED_MTIME, "uid": 0, "gid": 0,
                         "uname": "", "gname": "", "mode": "0644",
                         "sorted_entries": True, "gzip_mtime": FIXED_MTIME},
