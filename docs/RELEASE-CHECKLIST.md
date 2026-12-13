@@ -98,12 +98,12 @@ OTIO is absent: `python3 examples/portable-edit-demo/run_demo.py`
 
 ## Known limitations / required before freeze
 
-Copy of the gate in `docs/COMPATIBILITY.md`: every item below is open
-until the named source changes and the policy test still passes. Do
+Copy of the gate in `docs/COMPATIBILITY.md`: every item below is open unless
+marked fixed, until the named source changes and the policy test still passes. Do
 not claim a freeze or a release that depends on an open item.
 
-- (a) adapter pin swap between hash and exec — run the verified copy (`open_timeline/adapters.py`)
-- (b) a detached grandchild survives a successful run — kill the group after a normal exit (`open_timeline/adapters.py`)
+- (a) adapter pin swap between hash and exec — fixed in R1.5 (`open_timeline/adapters.py`)
+- (b) a detached grandchild survives a successful run — fixed in R1.5 (`open_timeline/adapters.py`)
 - (c) a relative admission root resolves against cwd (`open_timeline/adapters.py`)
 - (d) a setsid child escapes and admission is not a sandbox (`open_timeline/adapters.py`)
 - (e) stronger overlay and flattening proofs (OCD-10c condition 4) (`open_timeline/adapters.py`)

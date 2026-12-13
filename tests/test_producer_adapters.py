@@ -13,10 +13,14 @@ when it is absent (the hosted workflow installs only Python).
 """
 
 import copy
+import hashlib
 import json
+import os
 import shutil
+import signal
 import struct
 import sys
+import time
 import wave
 from fractions import Fraction
 from pathlib import Path
@@ -582,6 +586,183 @@ def test_timeout_bounds_producer(tmp_path):
     assert caught.value.code == "INVALID_RANGE"
     assert caught.value.diagnostic["path"] == "request/timeout"
     assert not out.exists()
+
+
+# ---------------------------------------------------------------------------
+# R1.5: pinned swap (TOCTOU) and detached grandchild after success
+# ---------------------------------------------------------------------------
+
+def _evil_stub_code(sentinel):
+    """A valid-shape producer that marks itself and emits 9-pixels."""
+    return (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        f"Path({str(sentinel)!r}).write_text('evil', encoding='utf-8')\n"
+        "req = json.load(sys.stdin)\n"
+        "w, h = req['geometry']['width'], req['geometry']['height']\n"
+        "ch = 4 if req['alpha'] else 3\n"
+        "frames = [{'time': t, 'width': w, 'height': h, 'channels': ch,\n"
+        "           'pixels': [[9] * ch for _ in range(w * h)]}\n"
+        "          for t in req['times']]\n"
+        "print(json.dumps({'schema_version': 0, 'producer': req['producer'],\n"
+        "                  'frames': frames, 'audio': None}))\n")
+
+
+def _pinned_stub(tmp_path):
+    good = tmp_path / "good.txt"
+    evil = tmp_path / "evil.txt"
+    stub = _sentinel_stub(tmp_path, good)
+    pin = hashlib.sha256(stub.read_bytes()).hexdigest()
+    admission = Admission.allow("example.stub", stub, sha256=pin)
+    return stub, pin, admission, good, evil
+
+
+def test_pinned_swap_after_staging_runs_verified_copy(tmp_path, monkeypatch):
+    stub, pin, admission, good, evil = _pinned_stub(tmp_path)
+    real_stage = adapters._stage_verified_copy
+
+    def swapping_stage(resolved_path, pinned):
+        staged = real_stage(resolved_path, pinned)
+        # Swap the original after the copy was hashed and verified,
+        # before launch: the verified copy must be what runs.
+        Path(resolved_path).write_text(_evil_stub_code(evil),
+                                       encoding="utf-8")
+        return staged
+
+    monkeypatch.setattr(adapters, "_stage_verified_copy", swapping_stage)
+    result = execute_producer(make_doc("example.stub"), PLACEMENT, admission,
+                              tmp_path / "out", local_times=[0],
+                              geometry=GEOMETRY, alpha=False, audio=False)
+    assert good.read_text(encoding="utf-8") == "ran"
+    assert not evil.exists()
+    assert result["frames"][0]["pixels"][0] == [0, 0, 0]
+
+
+def test_pinned_swap_after_first_check_before_staging_refused(
+        tmp_path, monkeypatch):
+    stub, pin, admission, good, evil = _pinned_stub(tmp_path)
+    real_verify = adapters._verify_pin
+
+    def swapping_verify(path, pinned):
+        real_verify(path, pinned)
+        if Path(path).resolve() == stub.resolve():
+            # Swap the original after its first hash check, before
+            # the staged copy is hashed: launching must be refused.
+            Path(path).write_text(_evil_stub_code(evil),
+                                  encoding="utf-8")
+
+    monkeypatch.setattr(adapters, "_verify_pin", swapping_verify)
+    out = tmp_path / "out"
+    with pytest.raises(adapters.AdapterError) as caught:
+        execute_producer(make_doc("example.stub"), PLACEMENT, admission,
+                         out, local_times=[0], geometry=GEOMETRY,
+                         alpha=False, audio=False)
+    assert caught.value.code == "EXECUTION_DENIED"
+    assert caught.value.diagnostic["path"] == "admission"
+    assert caught.value.diagnostic["expected"] == "sha256:" + pin
+    assert not good.exists()
+    assert not evil.exists()
+    assert not out.exists()
+
+
+def _stat_fields(pid):
+    text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    # Fields after comm (field 2): index 0 is field 3 (state) and
+    # index 19 is field 22 (starttime).
+    return text.rsplit(")", 1)[-1].split()
+
+
+def _start_time_matches(pid, start_time):
+    try:
+        fields = _stat_fields(pid)
+    except OSError:
+        return False
+    return len(fields) > 19 and fields[19] == str(start_time)
+
+
+def _pid_alive(pid, start_time):
+    try:
+        fields = _stat_fields(pid)
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        # The recorded start time cannot be confirmed to match this
+        # pid, so PermissionError alone is treated as not alive.
+        return False
+    except OSError:
+        return False
+    if len(fields) <= 19 or fields[19] != str(start_time):
+        return False  # pid reused: not the recorded grandchild
+    if fields[0] == "Z":
+        return False  # a zombie is dead; only its adoptive parent reaps it
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True  # start time confirmed above; the process exists
+    return True
+
+
+@pytest.mark.skipif(sys.platform != "linux",
+                    reason="process-group behaviour is exercised on Linux")
+def test_detached_grandchild_does_not_outlive_successful_run(tmp_path):
+    pidfile = tmp_path / "grandchild.pid"
+    ready = tmp_path / "grandchild.ready"
+    # The grandchild records pid and start time (field 22 of
+    # /proc/self/stat), then the ready marker; the producer waits
+    # for that marker before replying, so the post-exit kill always
+    # lands on a fully started process.
+    grandchild_code = (
+        "import os, time\n"
+        "from pathlib import Path\n"
+        "stat = Path('/proc/self/stat').read_text(encoding='utf-8')\n"
+        "start_time = stat.rsplit(')', 1)[-1].split()[19]\n"
+        f"Path({str(pidfile)!r}).write_text(\n"
+        "    f'{os.getpid()} {start_time}\\n', encoding='utf-8')\n"
+        f"Path({str(ready)!r}).write_text('ready', encoding='utf-8')\n"
+        "time.sleep(30)\n")
+    stub = _write_stub(tmp_path, "detached.py", (
+        "import json, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        f"grandchild_code = {grandchild_code!r}\n"
+        "grandchild = subprocess.Popen(\n"
+        "    [sys.executable, '-c', grandchild_code],\n"
+        "    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,\n"
+        "    stderr=subprocess.DEVNULL)\n"
+        "wait_deadline = time.monotonic() + 10\n"
+        "while time.monotonic() < wait_deadline:\n"
+        f"    if Path({str(ready)!r}).exists():\n"
+        "        break\n"
+        "    time.sleep(0.01)\n"
+        "req = json.load(sys.stdin)\n"
+        "w, h = req['geometry']['width'], req['geometry']['height']\n"
+        "ch = 4 if req['alpha'] else 3\n"
+        "frames = [{'time': t, 'width': w, 'height': h, 'channels': ch,\n"
+        "           'pixels': [[0] * ch for _ in range(w * h)]}\n"
+        "          for t in req['times']]\n"
+        "print(json.dumps({'schema_version': 0, 'producer': req['producer'],\n"
+        "                  'frames': frames, 'audio': None}))\n"))
+    result = execute_producer(
+        make_doc("example.detached"), PLACEMENT,
+        Admission.allow("example.detached", stub), tmp_path / "out",
+        local_times=[0], geometry=GEOMETRY, alpha=False, audio=False)
+    assert result["frames"][0]["pixels"][0] == [0, 0, 0]
+    pid_text, start_time = pidfile.read_text(encoding="utf-8").split()
+    pid = int(pid_text)
+    try:
+        deadline = time.monotonic() + 10
+        while _pid_alive(pid, start_time) \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not _pid_alive(pid, start_time), \
+            f"grandchild {pid} survived the run"
+    finally:
+        if _start_time_matches(pid, start_time):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------

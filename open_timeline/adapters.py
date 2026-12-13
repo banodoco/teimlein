@@ -37,9 +37,15 @@ directory a fresh staging directory, no network use by construction
 (adapters pass no network configuration and the example producers use
 none; this is not an operating-system sandbox, so admission remains a
 deliberate trust decision). The producer starts in its own session
-(``start_new_session=True``); on timeout or on exceeding the output
-byte bound the whole process group is killed (``os.killpg``), so a
-grandchild the producer spawned does not survive. Stdout and stderr
+(``start_new_session=True``); on timeout, on exceeding the output
+byte bound, and after a normal exit of the direct child the whole
+process group is killed (``os.killpg``), so a grandchild the producer
+spawned does not survive a successful run. The leader's exit is
+detected without reaping it where the platform allows
+(``os.waitid`` with ``WNOWAIT``), the group is killed while the
+zombie leader still pins its pgid, the leader is only then reaped
+with ``wait()``, and group emptiness is polled for about 2 s (see
+``_leader_exited`` for the portable fallback). Stdout and stderr
 are streamed in bounded chunks and counted against
 ``_MAX_OUTPUT_BYTES`` as they arrive: bytes beyond the bound are
 discarded, never buffered, and the run fails as oversized instead of
@@ -85,11 +91,23 @@ Decisions
   keyword-only ``root`` and ``sha256``; a mapping entry may instead
   be ``{"path": ..., "root": ..., "sha256": ...}`` (``digest``
   accepted as an alias for ``sha256``).
-- Timeout and overflow kill the whole process group, not only the
-  producer process. A producer that exits while a group grandchild
-  still holds its stdout pipe therefore reports the timeout, because
-  the response stream never ended within the bound. The digest is
-  verified on the admitted path immediately before launch; this is
+- Timeout, overflow, and a normal exit kill the whole process
+  group, not only the producer process. The leader's exit is
+  detected without reaping it (``os.waitid`` with ``WNOWAIT`` where
+  available; the documented ``poll()`` fallback in
+  ``_leader_exited`` otherwise), the group is killed before
+  ``wait()`` reaps the leader so its pgid cannot be recycled into
+  an unrelated group first, and emptiness is then polled with
+  ``os.killpg(pgid, 0)`` for about 2 s. A producer that exits while
+  a group grandchild still holds its stdout pipe therefore reports
+  the timeout, because the response stream never ended within the
+  bound. For a pinned entry the digest is verified on the admitted
+  path (fail fast), then the admitted file is copied into a private
+  temporary directory (mode ``0o700``, file ``0o500``), the copy is
+  hashed and verified against the pin, and the copy is executed:
+  swapping the original after staging cannot change what runs, and
+  swapping it between the first check and staging is refused. A
+  pinned producer therefore runs as a single staged file. This is
   a pin check, not a sandbox, and a deliberate-swap race by a writer
   already trusted with the admitted tree remains admitted trust.
 """
@@ -365,6 +383,38 @@ def _verify_pin(resolved, pinned):
     if actual != pinned:
         _fail("EXECUTION_DENIED", "admission", f"sha256:{pinned}",
               f"sha256:{actual}", "admit explicitly or do not invoke")
+
+
+def _stage_verified_copy(resolved, pinned):
+    """Copy ``resolved`` into a private directory and verify the copy.
+
+    Returns ``(temporary_directory, staged_path)``; the caller owns
+    cleanup of the directory. The directory is mode ``0o700`` and
+    the copy ``0o500``, and the pin is checked against the copy, so
+    swapping the original after staging cannot change the bytes
+    that launch. This is the seam between verification and launch.
+    """
+    staged_dir = tempfile.TemporaryDirectory(
+        prefix="producer-adapter-verified-")
+    try:
+        os.chmod(staged_dir.name, 0o700)
+        staged = Path(staged_dir.name) / resolved.name
+        with open(resolved, "rb") as source:
+            handle = os.open(staged,
+                             os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(handle, "wb") as target:
+                shutil.copyfileobj(source, target, 1024 * 1024)
+        os.chmod(staged, 0o500)
+        _verify_pin(staged, pinned)
+    except AdapterError:
+        staged_dir.cleanup()
+        raise
+    except OSError:
+        staged_dir.cleanup()
+        _fail("MISSING_MEDIA", "admission",
+              "an existing producer implementation file", resolved.name,
+              "retarget to an existing placement")
+    return staged_dir, staged
 
 
 def _find_use(document, placement):
@@ -779,19 +829,77 @@ def _kill_group(proc):
             pass
 
 
+def _leader_exited(proc):
+    """True once the leader exited, without reaping it where possible.
+
+    Detection uses ``os.waitid(os.P_PID, proc.pid, os.WEXITED |
+    os.WNOHANG | os.WNOWAIT)``: a non-None result with ``si_pid``
+    nonzero means the leader exited, and ``WNOWAIT`` leaves the
+    zombie in place, so its pid (and pgid) cannot be recycled until
+    the caller kills the group and only then calls ``wait()``.
+    Portable fallback: a platform without ``os.waitid``/``WNOWAIT``
+    (or where ``waitid`` raises ``OSError``) detects exit with
+    ``proc.poll()``, which does reap the leader; on those platforms
+    the post-exit ``killpg`` keeps a residual recycled-pgid race
+    that cannot be closed without a non-reaping wait.
+    """
+    if callable(getattr(os, "waitid", None)) and hasattr(os, "WNOWAIT") \
+            and hasattr(os, "P_PID") and hasattr(os, "WEXITED") \
+            and hasattr(os, "WNOHANG"):
+        try:
+            info = os.waitid(os.P_PID, proc.pid,
+                             os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except OSError:
+            return proc.poll() is not None
+        return info is not None and info.si_pid != 0
+    return proc.poll() is not None
+
+
+def _wait_group_gone(pgid, timeout=2.0):
+    """Poll until the process group is gone (bounded, about 2 s).
+
+    ``os.killpg(pgid, 0)`` raises ``ProcessLookupError`` (ESRCH)
+    once no member remains, which ends the poll. ``PermissionError``
+    (EPERM) means the group exists but may not be signalled by this
+    user, so it is tolerated and polling continues until the bound.
+    Runs after the leader has been reaped and sends no delivery
+    signal (0 only), so it cannot signal a recycled group.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            pass
+        except OSError:
+            return
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.01)
+
+
 def _run_bounded(command, request_bytes, env, staging, timeout):
     """Run one producer, streaming both pipes against the byte bound.
 
     Returns ``(returncode, stdout_bytes, overflow, timed_out)`` where
     ``overflow`` names the stream ("stdout" or "stderr") that first
     exceeded ``_MAX_OUTPUT_BYTES``. Bytes past the bound are counted
-    and discarded, never buffered. On timeout or overflow the whole
-    process group is killed, so grandchildren do not survive.
+    and discarded, never buffered. On timeout, on overflow, and
+    after a normal exit of the direct child the whole process group
+    is killed (SIGKILL, tolerating an already-empty group), so a
+    detached grandchild does not outlive a successful run. The
+    leader's exit is peeked without reaping (``_leader_exited``), the
+    group is killed before ``wait()`` reaps the leader, and group
+    emptiness is polled afterwards for about 2 s
+    (``_wait_group_gone``).
     """
     proc = subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, env=env, cwd=staging,
         start_new_session=True)
+    pgid = proc.pid
     counts = {"stdout": 0, "stderr": 0}
     chunks = {"stdout": [], "stderr": []}
     overflow = []
@@ -839,24 +947,39 @@ def _run_bounded(command, request_bytes, env, staging, timeout):
     timed_out = False
     while True:
         if overflow:
-            _kill_group(proc)
             break
-        if proc.poll() is not None \
+        if _leader_exited(proc) \
                 and not any(t.is_alive() for t in readers):
             break
         if time.monotonic() >= deadline:
             timed_out = True
-            _kill_group(proc)
             break
         time.sleep(0.01)
+    # Killed on every exit path, a normal exit included, before any
+    # wait() reaps the leader: _leader_exited peeked with WNOWAIT, so
+    # the zombie leader still holds its pid, its pgid cannot have
+    # been recycled yet, and an already-empty group (ESRCH) is
+    # tolerated inside _kill_group. The portable poll() fallback
+    # documented on _leader_exited is the exception: there the
+    # leader is already reaped and the residual recycled-pgid race
+    # remains. The direct child's exit status is unaffected.
+    _kill_group(proc)
     try:
         returncode = proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
+        # The leader is still unreaped (wait timed out), so this
+        # second kill still targets the pinned pgid, not a recycle.
         _kill_group(proc)
         try:
             returncode = proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             returncode = proc.poll()
+    # The SIGKILL has been delivered and the leader reaped; poll the
+    # (now signal-0-only) group until empty, bounded at about 2 s and
+    # best effort: a killed grandchild that is a zombie still counts
+    # as a member until its adoptive parent reaps it, and after the
+    # bound the run returns without error.
+    _wait_group_gone(pgid)
     for thread in readers:
         thread.join(timeout=2)
     writer.join(timeout=2)
@@ -918,7 +1041,8 @@ def execute_producer(document, placement, admission=None, output_dir=None,
         _fail("MISSING_MEDIA", "admission",
               "an existing producer implementation file", resolved.name,
               "retarget to an existing placement")
-    _verify_pin(resolved, admission.sha256_for(producer_id))
+    pinned = admission.sha256_for(producer_id)
+    _verify_pin(resolved, pinned)
     suffix = resolved.suffix.lower()
     if suffix == ".py":
         interpreter = "python3"
@@ -1036,7 +1160,14 @@ def execute_producer(document, placement, admission=None, output_dir=None,
               "finite JSON control values", sorted(overrides, key=str),
               "fix the named field")
     env = {"PATH": os.environ.get("PATH", "")}
-    command = [executable, str(resolved)]
+    # A pinned entry executes the verified staged copy, never the
+    # admitted path re-resolved after hashing; staging re-verifies
+    # the copy, so a swap since the check above is refused here.
+    staged_dir = None
+    exec_path = resolved
+    if pinned is not None:
+        staged_dir, exec_path = _stage_verified_copy(resolved, pinned)
+    command = [executable, str(exec_path)]
     try:
         with tempfile.TemporaryDirectory(prefix="producer-adapter-") as staging:
             returncode, stdout_bytes, overflow, timed_out = _run_bounded(
@@ -1045,6 +1176,9 @@ def execute_producer(document, placement, admission=None, output_dir=None,
         _fail("MISSING_MEDIA", "admission",
               f"a runnable {interpreter} executable", resolved.name,
               "retarget to an existing placement")
+    finally:
+        if staged_dir is not None:
+            staged_dir.cleanup()
     if timed_out:
         _fail("INVALID_RANGE", "request/timeout",
               "a producer finishing within the timeout", timeout,
