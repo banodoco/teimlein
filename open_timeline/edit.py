@@ -12,7 +12,7 @@ tried on a private copy; the first failure, in request order, refuses
 the whole batch (``status: refused``, ``patch: null``, every
 ``changed_ids`` empty). The response is the Section 12.3 shape: it
 echoes the basis, lists each operation with the scoped IDs it changed
-and the film windows of the uses it shifted, and carries the normalised
+and the film windows of the uses it moved, and carries the normalised
 view diff (paths with before and after values) between the basis and
 the result.
 
@@ -55,24 +55,26 @@ authored record is untouched. Section 12 requires a response to name
 scoped IDs, starts and windows, so an applied or previewed
 ``trim_use`` or ``move_use`` result reports them:
 
-- ``changed_ids`` also lists every other use whose film window changed
-  (the uses a trim of an earlier item shifted). They carry no record
-  change, so the patch alone cannot show them.
-- ``windows`` is a list of ``{"id", "before", "after"}`` for every use
-  whose film window changed and whose authored record did not: the
-  shifted uses above and the use a ``move_use`` placed. ``before`` and
-  ``after`` are ``{"start", "end"}`` in exact Section 3.1 wire form, in
-  the track's native unit (``frames`` for a picture track, ``samples``
+- ``changed_ids`` also lists every use whose film window changed: the
+  target of the edit (the use a trim shortened or lengthened, or the
+  one a ``move_use`` placed) and every use placed after it that the
+  trim shifted. The shifted uses carry no record change, so the patch
+  alone cannot show them.
+- ``windows`` is a list of ``{"id", "before", "after"}`` for every one
+  of those uses, whether or not its authored record changed. ``before``
+  and ``after`` are ``{"start", "end"}`` in exact Section 3.1 wire form,
+  in the track's native unit (``frames`` for a picture track, ``samples``
   for an audio track), relative to the document the operation was
-  given. The key is absent when there is nothing to report, so the v0
-  response shape of a result is unchanged for an operation that shifts
-  no use; a refused batch never carries it.
+  given, in placement order. The key is absent when no use changed
+  window, so the v0 response shape of a result is unchanged for an
+  operation that changes no use's window; a refused batch never carries
+  it.
 
-A trim's own target keeps its record change in ``changed_ids`` and the
-patch and gets no window entry; a move's target has no record change,
-so its window is how the result names it. Both follow the existing
-exact Section 12.3 assertions. The derived trailing gap is listed in
-``changed_ids`` as before and has no window entry: it is not a use.
+A use whose window changed is therefore always named twice: in
+``changed_ids`` and with both its windows. The derived trailing gap is
+listed in ``changed_ids`` only, as before: it is not a use and gets no
+window entry. An operation that is not a time-changing one lists its
+record changes and carries no ``windows``.
 """
 
 from __future__ import annotations
@@ -765,12 +767,12 @@ def _execute(data, request, *, dry_run, extra=()):
         windows = []
         if op["op"] in _TIME_CHANGING:
             timed.append((index, op["target"], _resolved(before, op["target"])))
+            # Every use whose window changed is named twice: in
+            # changed_ids and with both windows, target and rippled
+            # uses alike.
             shifted = _shifted(before, working, clock)
-            # A use the edit shifted without touching its record is a
-            # change of its own (the use a move placed included).
-            windows = [shifted[path] for path in shifted
-                       if path not in changed]
-            changed = sorted(set(changed) | (set(shifted) - {op["target"]}))
+            windows = list(shifted.values())
+            changed = sorted(set(changed) | set(shifted))
         results.append(_result(op["id"], status, changed, windows))
     # An accepted result is a valid, resolvable, preservable document.
     blocking = text.validate_document(working).diagnostics
