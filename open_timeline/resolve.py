@@ -609,7 +609,12 @@ def media_directory(base):
         def __getitem__(self, locator):
             if locator.startswith("managed:"):
                 raise KeyError(locator)
-            target = (root / locator).resolve()
+            try:
+                target = (root / locator).resolve()
+            except ValueError:
+                # A locator that cannot name a path, such as one
+                # holding a NUL byte, is an absent asset.
+                raise KeyError(locator) from None
             if not target.is_relative_to(root):
                 raise KeyError(locator)
             return target.read_bytes()
@@ -642,7 +647,11 @@ def reopen(source, publication, media=None):
     Working defaults and pins are ignored. Bytes come from ``media``
     (locator to bytes); an absent asset is ``UNRESOLVED`` and bytes that
     differ from the frozen digest are ``DIGEST_MISMATCH``. Neither
-    falls forward. Source ranges follow the working timing.
+    falls forward. Source ranges follow the working timing. The
+    snapshot must be strict JSON: a duplicated key at any depth and a
+    non-finite number are refused, as is a snapshot written from
+    another document. Each entry's family must match its placement's
+    track and its source range must be a well-formed range.
     """
     ctx = _Context(source)
     if not isinstance(publication, Mapping) or \
@@ -652,6 +661,10 @@ def reopen(source, publication, media=None):
             "a publication snapshot", type(publication).__name__
             if not isinstance(publication, Mapping) else sorted(publication),
             "supply the snapshot written by publish"))
+    try:
+        _reject_nonfinite(dict(publication), "publication")
+    except ValueError as exc:
+        raise ResolutionError(exc.diagnostic) from exc
     if publication["schema_version"] != SCHEMA_VERSION \
             or isinstance(publication["schema_version"], bool) \
             or publication["profile_id"] != PROFILE_ID:
@@ -666,6 +679,15 @@ def reopen(source, publication, media=None):
             "structure", "INVALID_SCHEMA", "publication/publication",
             "publication header", header,
             "supply the snapshot written by publish"))
+    for field, working in (("document_id", ctx.document.document_id),
+                           ("film_id", ctx.document.film.id)):
+        if header[field] != working:
+            raise ResolutionError(_diag(
+                "structure", "INVALID_SCHEMA",
+                f"publication/publication/{field}",
+                working, header[field],
+                "reopen the working document this snapshot was "
+                "written from"))
     if not isinstance(publication["clock"], Mapping) or \
             json.dumps(publication["clock"], sort_keys=True) != \
             json.dumps(ctx.raw["clock"], sort_keys=True):
@@ -679,17 +701,35 @@ def reopen(source, publication, media=None):
             "an array of resolver results", type(entries).__name__,
             "supply the snapshot written by publish"))
     snapshot = {}
+    by_path = {p.path: p for p in ctx.index.placements}
     for i, entry in enumerate(entries):
+        path = f"publication/placements[{i}]"
         if not _valid_entry(entry):
             raise ResolutionError(_diag(
-                "structure", "INVALID_SCHEMA", f"publication/placements[{i}]",
+                "structure", "INVALID_SCHEMA", path,
                 "a resolved Section 8.4 result", entry,
                 "supply the snapshot written by publish"))
         if entry["placement"] in snapshot:
             raise ResolutionError(_diag(
-                "structure", "INVALID_SCHEMA", f"publication/placements[{i}]",
+                "structure", "INVALID_SCHEMA", path,
                 "one snapshot entry per placement", entry["placement"],
                 "keep one entry per placement"))
+        placement = by_path.get(entry["placement"])
+        if placement is not None and \
+                entry["family"] != placement.track_family:
+            raise ResolutionError(_diag(
+                "structure", "INVALID_SCHEMA", f"{path}/family",
+                placement.track_family, entry["family"],
+                "record the family of the placement's track"))
+        try:
+            _check_range(entry["source_range"], entry["family"])
+        except InvalidSchemaError as exc:
+            raise ResolutionError(_diag(
+                "structure", "INVALID_SCHEMA", f"{path}/source_range"
+                + ("" if exc.path == "" else "/" + exc.path),
+                "a resolved source range in the entry's unit",
+                str(exc), "supply the snapshot written by publish"
+            )) from exc
         snapshot[entry["placement"]] = entry
     results = []
     try:
@@ -717,6 +757,20 @@ def _valid_entry(entry):
             and _DIGEST.match(entry["digest"])
             and entry["selection_source"] in _SOURCES
             and isinstance(entry["source_range"], Mapping))
+
+
+def _check_range(span, family):
+    """Fail unless ``span`` is a source range measured in ``family``'s unit."""
+    unit = "frames" if family == "picture" else "samples"
+    if not isinstance(span, Mapping) or set(span) != {
+            "start", "duration", "unit"}:
+        raise InvalidSchemaError(
+            "", "source range must have exactly "
+                "{start, duration, unit}")
+    if span["unit"] != unit:
+        raise InvalidSchemaError("unit", f"expected unit {unit}")
+    for key in ("start", "duration"):
+        Rational.from_wire(span[key], key, {unit})
 
 
 def _reopen_one(ctx, placement, snapshot, media):
@@ -778,10 +832,12 @@ def _parse_definition_selector(text):
     revision = member = None
     if sep:
         rev, colon, mem = rest.partition(":")
-        try:
-            revision = int(rev)
-        except ValueError:
-            revision = None
+        if not rev.isascii() or not rev.isdigit() or int(rev) < 1:
+            raise ResolutionError(_diag(
+                "operation", "INVALID_RANGE", "impact/definition",
+                "DEF[@REV[:MEMBER]]", text,
+                "name the asset as definition@revision[:member]"))
+        revision = int(rev)
         if colon:
             member = mem or None
     return definition, revision, member
@@ -830,6 +886,22 @@ def _build_parser():
     return parser
 
 
+def _load_publication(path):
+    """Publication JSON under the strict document loader: a duplicated
+    key at any depth and a non-finite number fail closed."""
+    try:
+        return load_raw(path)
+    except ValueError as exc:
+        diagnostic = getattr(exc, "diagnostic", None)
+        if diagnostic is None:
+            raise ResolutionError(_diag(
+                "structure", "INVALID_SCHEMA", "publication",
+                "readable UTF-8 publication JSON", "invalid text",
+                "supply the snapshot written by publish")) from exc
+        if diagnostic["path"] == "document":
+            diagnostic = {**diagnostic, "path": "publication"}
+        raise ResolutionError(diagnostic) from exc
+
 def _run(args):
     """Run one mode; returns ``(result, human_lines)``.
     ``human_lines`` is ``None`` when the result has no line form.
@@ -876,14 +948,7 @@ def _run(args):
                 "placements": [r["placement"]
                                for r in snapshot["placements"]]}, None
     if args.reopen is not None:
-        try:
-            publication = json.loads(
-                Path(args.reopen).read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise ResolutionError(_diag(
-                "structure", "INVALID_SCHEMA", "publication",
-                "readable publication JSON", "invalid JSON",
-                "supply the snapshot written by publish")) from exc
+        publication = _load_publication(args.reopen)
         media = None if args.media is None else media_directory(args.media)
         return reopen(args.path, publication, media), True
     if args.name is not None:

@@ -67,6 +67,34 @@ def set_default(doc, revision, member, definition="cafe", family="picture"):
     record.update(revision=revision, member=member)
 
 
+THEME = "C0/music2/theme"
+DIGEST_T = "sha256:" + "7b" * 32
+
+
+def with_second_score(doc):
+    """Add score revision 2 (member ``T``) and an audio track using score."""
+    six_seconds = {"num": "288000", "den": "1", "unit": "samples"}
+    doc["definitions"].append({
+        "id": "score", "revision": 2,
+        "members": [{"id": "T", "locator": "media/score-t.wav",
+                     "digest": DIGEST_T, "samples": dict(six_seconds),
+                     "sample_rate": 48000}],
+        "body": {"items": [{"item_id": "c1", "kind": "clip", "member": "T",
+                            "in": {"num": "0", "den": "1",
+                                   "unit": "samples"},
+                            "duration": dict(six_seconds),
+                            "speed": {"num": "1", "den": "1",
+                                      "unit": "multiplier"}}]}})
+    doc["film"]["tracks"].append({
+        "id": "music2", "family": "audio",
+        "items": [{"item_id": "theme", "kind": "use", "definition": "score",
+                   "in": {"num": "0", "den": "1", "unit": "samples"},
+                   "duration": dict(six_seconds),
+                   "speed": {"num": "1", "den": "1",
+                             "unit": "multiplier"}}]})
+    return doc
+
+
 def apply_ops(doc, operations):
     """Apply a Section 12 batch of ``set_pin``/``set_default`` operations."""
     request = read(PIN_OPS)
@@ -178,6 +206,29 @@ def test_changing_the_default_updates_followers_only():
     set_default(score, 1, "S")  # no other score revision exists
     set_default(score, 7, "A")
     assert by_path(R.resolve(score))[SCORE] == before[SCORE]
+    # A second score revision, an audio use pinned to revision 1 and an
+    # audio follower: moving the audio default moves the follower only
+    # and leaves every picture placement as the picture move left it.
+    score = with_second_score(moved)
+    pin(score, THEME, family="audio", definition="score", revision=1,
+        member="S")
+    set_default(score, 2, "T", definition="score", family="audio")
+    moved_audio = by_path(R.resolve(score))
+    for path, selection in [(SCORE, (2, "T", "family-default")),
+                            (THEME, (1, "S", "local-pin"))]:
+        assert moved_audio[path]["selection_source"] == selection[2]
+        assert (moved_audio[path]["revision"],
+                moved_audio[path]["member"]) == selection[:2]
+        assert moved_audio[path]["status"] == "resolved"
+    # Both audio uses read the same source window; only the asset differs.
+    assert moved_audio[SCORE]["source_range"] == \
+        moved_audio[THEME]["source_range"]
+    assert moved_audio[THEME]["source_range"] == before[SCORE]["source_range"]
+    for path in (U1, U2):
+        assert moved_audio[path] == after[path]
+    audio_impact = R.impact(score, default=("score", "audio"))
+    assert audio_impact["affected"] == [SCORE]
+    assert audio_impact["unaffected"] == [THEME]
 
 
 @pytest.mark.parametrize("fields,code", [
@@ -440,6 +491,94 @@ def test_publication_reopen_refuses_a_foreign_snapshot():
         R.reopen(faster, publication)
     assert (excinfo.value.code, excinfo.value.diagnostic["path"]) == \
         ("INVALID_TIME", "publication/clock")
+
+
+def test_publication_reopen_refuses_a_foreign_document_and_bad_entries():
+    doc = basis()
+    publication = R.publish(doc)
+    # The snapshot names another document or film.
+    for field, other in [("document_id", "doc/other-cafe"),
+                         ("film_id", "C9")]:
+        foreign = copy.deepcopy(publication)
+        foreign["publication"][field] = other
+        with pytest.raises(R.ResolutionError) as excinfo:
+            R.reopen(doc, foreign)
+        assert (excinfo.value.code, excinfo.value.diagnostic["path"]) == \
+            ("INVALID_SCHEMA", f"publication/publication/{field}")
+        assert excinfo.value.diagnostic["actual"] == other
+    # The working document was renamed after publication.
+    renamed = basis()
+    renamed["document_id"] = "doc/other-cafe"
+    with pytest.raises(R.ResolutionError) as excinfo:
+        R.reopen(renamed, publication)
+    assert (excinfo.value.code, excinfo.value.diagnostic["path"]) == \
+        ("INVALID_SCHEMA", "publication/publication/document_id")
+    # An entry whose family is not its track's, or whose source range is
+    # not a range in the family's unit, is refused, not left unresolved.
+    score_index = [r["placement"] for r in publication["placements"]
+                   ].index(SCORE)
+
+    def wrong_family(entry):
+        entry["family"] = "picture"
+
+    def wrong_unit(entry):
+        entry["source_range"]["unit"] = "frames"
+
+    def bad_number(entry):
+        entry["source_range"]["start"]["num"] = 24
+
+    def extra_key(entry):
+        entry["source_range"]["end"] = {"num": "0", "den": "1"}
+
+    for fault, path in [
+            (wrong_family, f"publication/placements[{score_index}]/family"),
+            (wrong_unit,
+             f"publication/placements[{score_index}]/source_range/unit"),
+            (bad_number,
+             f"publication/placements[{score_index}]"
+             "/source_range/start/num"),
+            (extra_key,
+             f"publication/placements[{score_index}]/source_range")]:
+        broken = copy.deepcopy(publication)
+        fault(broken["placements"][score_index])
+        with pytest.raises(R.ResolutionError) as excinfo:
+            R.reopen(doc, broken)
+        assert (excinfo.value.code, excinfo.value.diagnostic["stage"],
+                excinfo.value.diagnostic["path"]) == \
+            ("INVALID_SCHEMA", "structure", path)
+    # A non-finite number in a decoded snapshot fails closed as well.
+    publication["placements"][score_index]["source_range"]["start"]["num"] = \
+        float("nan")
+    with pytest.raises(R.ResolutionError) as excinfo:
+        R.reopen(doc, publication)
+    assert (excinfo.value.code, excinfo.value.diagnostic["path"]) == \
+        ("INVALID_SCHEMA",
+         f"publication/placements[{score_index}]/source_range/start/num")
+
+
+def test_media_directory_yields_no_bytes_for_a_symlink_escape(tmp_path):
+    base = tmp_path / "base"
+    media = base / "media"
+    media.mkdir(parents=True)
+    (tmp_path / "outside.mov").write_bytes(b"plate-a")
+    (media / "inside.mov").write_bytes(b"plate-b")
+    (media / "link.mov").symlink_to(tmp_path / "outside.mov")
+    assert (media / "link.mov").read_bytes() == b"plate-a"
+    source = R.media_directory(base)
+    assert source["media/inside.mov"] == b"plate-b"
+    # Bytes behind the link exist but lie outside the base: no bytes.
+    for locator in ("media/link.mov", "managed:x"):
+        with pytest.raises(KeyError):
+            source[locator]
+    doc = basis()
+    members = [m for d in doc["definitions"] for m in d["members"]]
+    next(m for m in members if m["id"] == "A")["locator"] = "media/link.mov"
+    next(m for m in members if m["id"] == "B")["locator"] = "media/missing.mov"
+    results = by_path(R.reopen(doc, R.publish(doc), source))
+    assert (results[U1]["status"], results[U1]["code"]) == \
+        ("unresolved", "UNRESOLVED")
+    assert (results[U2]["status"], results[U2]["code"]) == \
+        ("unresolved", "UNRESOLVED")
 
 
 # ---------------------------------------------------------------------------
@@ -728,7 +867,94 @@ def test_cli_resolves_queries_and_reports_diagnostics():
     assert json.loads(done.stdout)["code"] == "MISSING_MEDIA"
     done = run(str(BASIS), "--placement", U1, "--name", "Café")
     assert done.returncode == 2 and "AMBIGUOUS_TARGET" in done.stderr
+    # A malformed revision is refused, never widened to the definition.
+    for selector in ("cafe@x", "cafe@", "cafe@0", "cafe@-7", "cafe@７",
+                     "cafe@8/B", "cafe@7x:A"):
+        done = run(str(BASIS), "--impact-definition", selector, "--json")
+        assert done.returncode == 2, done.stdout
+        assert "Traceback" not in done.stderr
+        report = json.loads(done.stdout)
+        assert (report["code"], report["path"]) == \
+            ("INVALID_RANGE", "impact/definition")
+        assert "affected" not in report
+    for selector, affected in [("cafe@7", [U1, U2]), ("cafe@7:A", [U1, U2]),
+                               ("cafe@8:B", [])]:
+        done = run(str(BASIS), "--impact-definition", selector, "--json")
+        assert done.returncode == 0, done.stderr
+        assert json.loads(done.stdout)["affected"] == affected
     # The resolver loads no OTIO package.
     source = (ROOT / "open_timeline" / "resolve.py").read_text(
         encoding="utf-8")
     assert "opentimelineio" not in source
+
+
+def test_cli_reopen_refuses_unstrict_publication_json(tmp_path):
+    """A duplicated key or a non-finite number in the snapshot file."""
+    pub = tmp_path / "pub.json"
+    done = subprocess.run(
+        [sys.executable, "-m", "open_timeline.resolve", str(BASIS),
+         "--publish", str(pub)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    text = pub.read_text(encoding="utf-8")
+    source_line = '      "selection_source": "family-default",\n'
+    assert text.count(source_line) == 3  # U1, U2 and the score
+    for needle, bad, path in [
+            ('  "schema_version": 0,',
+             '  "schema_version": 0,\n  "schema_version": 0,',
+             "schema_version"),
+            ('  "schema_version": 0,', '  "schema_version": NaN,',
+             "schema_version"),
+            ('  "schema_version": 0,', '  "schema_version": Infinity,',
+             "schema_version"),
+            (source_line, source_line * 2,
+             "placements[0]/selection_source")]:
+        pub.write_text(text.replace(needle, bad), encoding="utf-8")
+        for flags in ([], ["--json"]):
+            done = subprocess.run(
+                [sys.executable, "-m", "open_timeline.resolve", str(BASIS),
+                 "--reopen", str(pub), *flags],
+                capture_output=True, text=True)
+            assert done.returncode == 2, done.stdout + done.stderr
+            assert "Traceback" not in done.stderr
+            assert "C0/picture/u1 picture" not in done.stdout
+            if flags:
+                report = json.loads(done.stdout)
+                assert (report["code"], report["path"]) == \
+                    ("INVALID_SCHEMA", path)
+                assert "placements" not in report
+            else:
+                assert done.stdout == ""
+                assert done.stderr.startswith("INVALID_SCHEMA "), done.stderr
+    pub.write_text("not json", encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-m", "open_timeline.resolve", str(BASIS),
+         "--reopen", str(pub), "--json"], capture_output=True, text=True)
+    assert done.returncode == 2
+    assert json.loads(done.stdout)["code"] == "INVALID_SCHEMA"
+
+
+def test_cli_reopen_treats_a_nul_locator_as_an_absent_asset(tmp_path):
+    doc = basis()
+    next(m for d in doc["definitions"] for m in d["members"]
+         if m["id"] == "A")["locator"] = "media/a\x00b.mov"
+    (tmp_path / "media").mkdir()
+    doc_path = tmp_path / "doc.json"
+    doc_path.write_text(json.dumps(doc), encoding="utf-8")
+    pub = tmp_path / "pub.json"
+    cli = [sys.executable, "-m", "open_timeline.resolve", str(doc_path)]
+    done = subprocess.run(cli + ["--publish", str(pub), "--json"],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    done = subprocess.run(cli + ["--reopen", str(pub), "--media",
+                                 str(tmp_path), "--json"],
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert "Traceback" not in done.stderr
+    results = by_path(json.loads(done.stdout))
+    assert (results[U1]["status"], results[U1]["code"]) == \
+        ("unresolved", "UNRESOLVED")
+    assert (results[U1]["definition"], results[U1]["selection_source"]) == \
+        ("cafe", "family-default")
+    assert results[U1]["member"] is None
+    # The locator never named a file, so nothing is there to digest.
+    assert results[U2]["status"] == "unresolved"
