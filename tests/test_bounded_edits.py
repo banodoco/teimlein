@@ -237,11 +237,51 @@ def test_float_times_and_stale_ends_are_refused():
     assert stale.status == "refused"
     assert stale.diagnostics == [{
         "stage": "operation", "code": "STALE_BASIS", "operation_index": 0,
-        "path": "film/tracks[0]/items[1]/duration",
-        "expected": frames(120), "actual": frames(72),
+        "path": "film/tracks[0]/items[1]",
+        "expected": frames(120), "actual": frames(144),
         "remedy": "re-inspect and reissue the batch"}]
     assert edit.trim(BASIS, "C0/picture/nowhere", 132).diagnostics[0]["code"] \
         == "MISSING_MEDIA"
+
+def seconds(count):
+    return {"num": str(count), "den": "1", "unit": "seconds"}
+
+
+def stale_end(source, target, expected_end, end=132):
+    return edit.trim(source, target, end, expected_end=expected_end).diagnostics
+
+
+def test_trim_stale_basis_reports_the_ends_in_the_caller_units():
+    def stale(path, expected, actual):
+        return [{"stage": "operation", "code": "STALE_BASIS",
+                 "operation_index": 0, "path": path, "expected": expected,
+                 "actual": actual, "remedy": "re-inspect and reissue the batch"}]
+
+    item, score_item = "film/tracks[0]/items[1]", "film/tracks[1]/items[0]"
+    # u2 spans [72, 144) frames. A use whose duration is authored in
+    # seconds still has its end reported in the caller's unit: frames for
+    # a bare number (the track's native unit), seconds when written so.
+    soft = read(BASIS)
+    soft["film"]["tracks"][0]["items"][1]["duration"] = seconds(3)
+    assert stale_end(soft, U2, 120) \
+        == stale(item, frames(120), frames(144))
+    assert stale_end(soft, U2, seconds(5)) \
+        == stale(item, seconds(5), seconds(6))
+    assert stale_end(soft, U2, {"num": "264", "den": "2", "unit": "frames"}) \
+        == stale(item, frames(132), frames(144))
+    assert stale_end(BASIS, U2, seconds(5)) \
+        == stale(item, seconds(5), seconds(6))
+    assert stale_end(BASIS, U2, Fraction(144)) == []  # the actual end
+    # An audio track computes in samples: bare numbers are samples.
+    score = "C0/music/score"
+    assert stale_end(BASIS, score, Fraction(144000), end=200000) \
+        == stale(score_item,
+                 {"num": "144000", "den": "1", "unit": "samples"},
+                 {"num": "288000", "den": "1", "unit": "samples"})
+    assert stale_end(BASIS, score, seconds(2), end=seconds(5)) \
+        == stale(score_item, seconds(2), seconds(6))
+    assert stale_end(BASIS, score, {"num": "72", "den": "1", "unit": "frames"},
+                    end=200000) == stale(score_item, frames(72), frames(144))
 
 
 def test_failing_second_operation_leaves_no_partial_application():
@@ -432,6 +472,20 @@ def test_move_checks_the_base_and_exact_times():
     assert [d["code"] for d in edit.move(doc, "C0/picture/nowhere", 90)
             .diagnostics] == ["MISSING_MEDIA"]
 
+def test_move_by_name_is_an_ambiguous_target():
+    result = edit.move(gapped(), "Café", 90)
+    assert result.status == "refused"
+    assert result.document is None and result.text is None
+    assert result.response["patch"] is None
+    assert result.diagnostics == [{
+        "stage": "operation", "code": "AMBIGUOUS_TARGET", "operation_index": 0,
+        "path": "target", "expected": ["C0/picture/u1", U2],
+        "actual": "Café", "remedy": "address the placement path, not the "
+        "display name"}]
+    unnamed = edit.move(gapped(), "nowhere", 90)
+    assert [d["code"] for d in unnamed.diagnostics] == ["AMBIGUOUS_TARGET"]
+    assert unnamed.diagnostics[0]["expected"] == []
+
 
 def test_hundred_one_frame_moves_equal_one_hundred_frame_move():
     doc = read(BASIS)
@@ -445,6 +499,111 @@ def test_hundred_one_frame_moves_equal_one_hundred_frame_move():
     assert film_range(stepped, U2) == {"start": 172, "end": 244,
                                        "unit": "frames"}
     assert Fraction(172) / 24 == Fraction(43, 6)  # exact, never a float clock
+
+
+def wire(amount, unit):
+    amount = Fraction(amount)
+    return {"num": str(amount.numerator), "den": str(amount.denominator),
+            "unit": unit}
+
+
+def gap_durations(doc, track=0):
+    return [item["duration"] for item in doc["film"]["tracks"][track]["items"]
+            if item["kind"] == "gap"]
+
+
+def test_move_adjusts_second_gaps_on_a_picture_track():
+    doc = read(BASIS)
+    doc["film"]["duration"] = frames(100000)
+    picture = doc["film"]["tracks"][0]["items"]
+    u1, u2 = picture
+    u3 = copy.deepcopy(u1)
+    u3["item_id"] = "u3"
+    # u1 [0, 72), g1 1 s, u2 [96, 168), g2 2 s, u3 [216, 288).
+    picture[:] = [u1, {"item_id": "g1", "kind": "gap", "duration": seconds(1)},
+                  u2, {"item_id": "g2", "kind": "gap", "duration": seconds(2)},
+                  u3]
+    untouched = copy.deepcopy(doc)
+
+    later = edit.move(doc, U2, 100)
+    assert later.status == "applied"
+    # Four frames move from g1 to g2; each stays authored in seconds.
+    assert gap_durations(later.document) == [wire(Fraction(7, 6), "seconds"),
+                                              wire(Fraction(11, 6), "seconds")]
+    assert later.response["patch"] == [
+        {"path": "film/tracks[0]/items[1]/duration", "before": seconds(1),
+         "after": wire(Fraction(7, 6), "seconds")},
+        {"path": "film/tracks[0]/items[3]/duration", "before": seconds(2),
+         "after": wire(Fraction(11, 6), "seconds")}]
+    assert film_range(later.document, U2) \
+        == {"start": 100, "end": 172, "unit": "frames"}
+    assert film_range(later.document, "C0/picture/u3") \
+        == {"start": 216, "end": 288, "unit": "frames"}
+    assert film_range(later.document, "C0/picture/u1")["end"] == 72
+
+    earlier = edit.move(doc, U2, 92)
+    assert gap_durations(earlier.document) == [wire(Fraction(5, 6), "seconds"),
+                                                wire(Fraction(13, 6), "seconds")]
+    assert film_range(earlier.document, U2)["start"] == 92
+    assert film_range(earlier.document, "C0/picture/u3")["start"] == 216
+    # One second, written as seconds, moves the use exactly 24 frames.
+    jumped = edit.move(doc, U2, {"num": "5", "den": "1", "unit": "seconds"})
+    assert gap_durations(jumped.document) == [seconds(2), seconds(1)]
+    assert film_range(jumped.document, U2)["start"] == 120
+    assert doc == untouched
+
+
+def audio_gapped(first, second):
+    """Basis whose score is split by two gaps: ``score 6 s, g1, s2 6 s, g2``.
+
+    Film duration 400 frames; ``s2`` starts at 7 s = 336000 samples.
+    """
+    doc = read(BASIS)
+    doc["film"]["duration"] = frames(400)
+    music = doc["film"]["tracks"][1]["items"]
+    score = copy.deepcopy(music[0])
+    s2 = copy.deepcopy(score)
+    s2["item_id"] = "s2"
+    music[:] = [score, {"item_id": "g1", "kind": "gap", "duration": first},
+                s2, {"item_id": "g2", "kind": "gap", "duration": second}]
+    return doc
+
+
+@pytest.mark.parametrize("unit", ["seconds", "frames"])
+def test_move_adjusts_frames_and_second_gaps_on_an_audio_track(unit):
+    def gap(amount):
+        return wire(amount, unit) if unit == "seconds" else wire(
+            amount * 24, "frames")
+
+    doc = audio_gapped(gap(1), gap(2))
+    untouched = copy.deepcopy(doc)
+    s2 = "C0/music/s2"
+    assert film_range(doc, s2) == {"start": 336000, "end": 624000,
+                                   "unit": "samples"}
+    later = edit.move(doc, s2, frames(169))  # one frame later
+    assert later.status == "applied", later.diagnostics
+    # One frame (2000 samples) moves from g1 to g2, written in their unit.
+    assert gap_durations(later.document, 1) == [gap(Fraction(25, 24)),
+                                                gap(Fraction(47, 24))]
+    assert later.response["patch"] == [
+        {"path": "film/tracks[1]/items[1]/duration", "before": gap(1),
+         "after": gap(Fraction(25, 24))},
+        {"path": "film/tracks[1]/items[3]/duration", "before": gap(2),
+         "after": gap(Fraction(47, 24))}]
+    assert film_range(later.document, s2) == {"start": 338000, "end": 626000,
+                                              "unit": "samples"}
+    assert film_range(later.document, "C0/music/score") \
+        == {"start": 0, "end": 288000, "unit": "samples"}
+    # The picture track is not an operand.
+    assert later.response["results"][0]["changed_ids"] \
+        == ["C0/music/g1", "C0/music/g2"]
+
+    # Half a frame (1000 samples) earlier: g1 47/48 s, g2 97/48 s.
+    earlier = edit.move(doc, s2, 335000)
+    assert gap_durations(earlier.document, 1) == [gap(Fraction(47, 48)),
+                                                  gap(Fraction(97, 48))]
+    assert film_range(earlier.document, s2)["start"] == 335000
+    assert doc == untouched
 
 
 # ---------------------------------------------------------------------------
@@ -512,6 +671,43 @@ def test_cli_dry_run_applied_refused_and_batch(tmp_path):
     assert applied["patch"] == [{"path": "film/tracks[0]/items[1]/duration",
                                  "before": frames(72), "after": frames(60)}]
     assert final.read_text(encoding="utf-8") == rewritten.decode("utf-8")
+
+
+@pytest.mark.parametrize("fault", [
+    "duplicate key", "NaN", "Infinity"])
+def test_cli_refuses_duplicate_keys_and_nonfinite_numbers(fault, tmp_path):
+    doc = tmp_path / "basis.json"
+    original = BASIS.read_bytes()
+    good = json.dumps(trim_request())
+    broken = {
+        "duplicate key": good.replace(
+            '"schema_version": 0', '"schema_version": 0, "schema_version": 1', 1),
+        "NaN": good.replace(
+            '{"num": "24", "den": "1", "unit": "frames_per_second"}', "NaN"),
+        "Infinity": good.replace('"num": "72"', '"num": Infinity', 1),
+    }[fault]
+    assert broken != good
+    doc.write_bytes(original)
+
+    def run(request_text):
+        """Both CLI paths, each against the untouched basis."""
+        request = tmp_path / "ops.json"
+        request.write_text(request_text, encoding="utf-8")
+        outcomes = []
+        for batch in (False, True):
+            doc.write_bytes(original)
+            outcomes.append(
+                run_cli("batch", str(doc), stdin=request_text) if batch
+                else run_cli(str(doc), "--ops", str(request), "--json"))
+        return outcomes
+
+    # Control: without the fault both paths accept the same request.
+    for outcome in run(good):
+        assert outcome.returncode == 0, outcome.stderr
+    for refused in run(broken):
+        assert refused.returncode == 2, refused.stderr
+        assert json.loads(refused.stdout)["code"] == "INVALID_SCHEMA"
+        assert doc.read_bytes() == original
 
 
 def test_cli_unreadable_inputs_exit_2(tmp_path):

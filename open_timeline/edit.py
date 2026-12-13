@@ -92,6 +92,8 @@ _TIME_CHANGING = ("trim_use", "move_use")
 _REISSUE = "re-inspect and reissue the batch"
 _ABSENT = object()
 _TOKEN = re.compile(r"[^/\[\]]+|\[(\d+)\]")
+#: The unit a track family's times are computed in (Section 6.1).
+_NATIVE_UNIT = {"picture": "frames", "audio": "samples"}
 
 
 @dataclass(frozen=True)
@@ -478,7 +480,7 @@ def _set_gap(gap, native, family, clock):
     """Rewrite one authored gap's duration in the unit it already uses."""
     unit = gap["duration"]["unit"]
     gap["duration"] = _wire(
-        _in_unit(native, family, clock, unit), unit)
+        _in_unit(native, unit, family, clock), unit)
 
 
 def _move(working, op, index, clock):
@@ -487,14 +489,13 @@ def _move(working, op, index, clock):
     target = op["target"]
     found = _find_use(working, target)
     if found is None:
-        return working, [_diag("MISSING_MEDIA", "target", target, target,
-                               "retarget to an existing placement", index)]
+        return working, [_unresolved(working, target, index)]
     working = copy.deepcopy(working)
     ti, ii = found
     track = working["film"]["tracks"][ti]
     items = track["items"]
     family = track["family"]
-    unit = "frames" if family == "picture" else "samples"
+    unit = _NATIVE_UNIT[family]
 
     def native(item):
         return clock.native(item["duration"], family)
@@ -574,6 +575,26 @@ def _move(working, op, index, clock):
                      {"item_id": f"gap-{number}", "kind": "gap",
                       "duration": wire(abs(delta))})
     return working, []
+
+
+def _unresolved(data, target, index):
+    """Diagnostic of a write target that names no use (Section 12.2).
+
+    A target without a placement path's separators is a display name:
+    ``AMBIGUOUS_TARGET`` listing the uses that carry it, as the shared
+    operations interface reports. A path to no use is ``MISSING_MEDIA``.
+    """
+    if "/" not in target:
+        named = sorted(
+            f"{data['film']['id']}/{track['id']}/{item['item_id']}"
+            for track in data["film"]["tracks"]
+            for item in track["items"]
+            if item.get("name") == target and item["kind"] == "use")
+        return _diag("AMBIGUOUS_TARGET", "target", named, target,
+                     "address the placement path, not the display name",
+                     index)
+    return _diag("MISSING_MEDIA", "target", target, target,
+                 "retarget to an existing placement", index)
 
 
 def _resolved(data, target):
@@ -727,6 +748,10 @@ def trim(source, target, end, *, expected_end=None, dry_run=False):
             expected_end, family, clock, "expected_end", 0)
     except _Refusal as exc:
         return _refused(data, {}, 0, [exc.args[0]])
+    # A checked end is reported in the unit the caller wrote it in: the
+    # wire rational's unit, or the track's native unit for a bare number.
+    caller = expected_end["unit"] if isinstance(expected_end, dict) \
+        else _NATIVE_UNIT[family]
     start = sum((clock.native(it["duration"], family)
                  for it in track["items"][:ii]), Fraction(0))
     native = clock.native(item["duration"], family)
@@ -735,8 +760,10 @@ def trim(source, target, end, *, expected_end=None, dry_run=False):
     request = _request_for(data, op)
     if expected is not None and expected != start + native:
         return _refused(data, request, 0, [_diag(
-            "STALE_BASIS", f"film/tracks[{ti}]/items[{ii}]/duration",
-            _wire(expected, unit), item["duration"], _REISSUE, 0)])
+            "STALE_BASIS", f"film/tracks[{ti}]/items[{ii}]",
+            _wire(_in_unit(expected, caller, family, clock), caller),
+            _wire(_in_unit(start + native, caller, family, clock), caller),
+            _REISSUE, 0)])
     op["duration"] = _wire(
         _in_unit(new_end - start, unit, family, clock), unit)
     return _execute(data, request, dry_run=dry_run)
@@ -814,7 +841,34 @@ def _build_parser():
 
 
 def _read_request(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    """Decode one request file with the strict document scan.
+
+    ``load_raw`` refuses a duplicate key (at any depth) and a nonfinite
+    number (``NaN``, ``Infinity``, an overflowing literal) where plain
+    JSON decoding would silently keep the last value; the fault is one
+    ``INVALID_SCHEMA`` diagnostic under ``request``.
+    """
+    try:
+        return load_raw(path)
+    except InspectionError as exc:
+        diagnostic = dict(exc.diagnostic)
+
+        def under(section):
+            return "request" if section in ("", "document") \
+                else f"request/{section}"
+
+        diagnostic["path"] = under(diagnostic["path"])
+        if "paths" in diagnostic:
+            diagnostic["paths"] = [under(p) for p in diagnostic["paths"]]
+        raise InspectionError(diagnostic) from None
+
+
+def _read_request_text(request_text):
+    """Decode one request given as text (stdin) as a request file is."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "request.json"
+        path.write_text(request_text, encoding="utf-8")
+        return _read_request(path)
 
 
 def main(argv=None):
@@ -833,7 +887,7 @@ def main(argv=None):
             if len(args) != 2 or args[1].startswith("-"):
                 parser.error("usage: batch PATH, with the request on stdin")
             parsed = parser.parse_args([args[1], "--json"])
-            request = json.loads(sys.stdin.read())
+            request = _read_request_text(sys.stdin.read())
         else:
             parsed = parser.parse_args(args)
             if parsed.ops is None:
@@ -844,7 +898,7 @@ def main(argv=None):
         return int(exc.code) if isinstance(exc.code, int) else 2
     except InspectionError as exc:
         return _failed(exc.diagnostic, parsed.json)
-    except (OSError, json.JSONDecodeError) as exc:
+    except OSError as exc:
         return _failed({
             "stage": "structure", "code": "INVALID_SCHEMA", "path": "request",
             "expected": "readable JSON batch request", "actual": str(exc),
