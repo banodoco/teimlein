@@ -1,0 +1,7 @@
+{
+  "kind": "pcm",
+  "member": "score",
+  "samples": 1440000,
+  "sample_rate": 48000,
+  "channels": 2
+}
