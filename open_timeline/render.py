@@ -586,7 +586,6 @@ def render_document(document_path, out_dir, frame_range=None):
         "sample_rate": clock.sample_rate,
         "samples_per_channel": sample_end - sample_start,
         "loss_notices": loss_notices,
-        "loss_report": list(loss_notices),
     }
 
 
