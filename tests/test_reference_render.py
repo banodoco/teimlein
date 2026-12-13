@@ -25,7 +25,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from open_timeline.render import RenderError, main, parse_range, render_document  # noqa: E402
+from open_timeline.render import RenderError, main, parse_range, read_pcm_wav, read_ppm_frames, render_document  # noqa: E402
 
 WIDTH, HEIGHT = 4, 3
 FPS_NUM, FPS_DEN = 24, 1
@@ -524,3 +524,103 @@ def test_nonfinite_json_numbers_refused_before_output(tmp_path):
         doc.write_text(text.replace("[0, false", replacement, 1),
                        encoding="utf-8")
         assert_refused(doc, sub / "refused-out", "INVALID_SCHEMA")
+
+
+# ---------------------------------------------------------------------------
+# UF-2 renderable example and UF-3 compose loss notices
+# ---------------------------------------------------------------------------
+
+RENDERABLE = ROOT / "examples" / "renderable"
+
+
+def test_uf2_renderable_cafe_example_digests_render_and_regeneration():
+    doc = json.loads((RENDERABLE / "cafe.json").read_text(encoding="utf-8"))
+    basis = json.loads((ROOT / "corpus" / "cafe" / "inputs" / "basis.json")
+                       .read_text(encoding="utf-8"))
+    for definition, basis_definition in zip(doc["definitions"],
+                                            basis["definitions"]):
+        for member in definition["members"]:
+            data = (RENDERABLE / member["locator"]).read_bytes()
+            assert member["digest"] == \
+                "sha256:" + hashlib.sha256(data).hexdigest()
+            if "frames" in member:
+                width, height, frames = read_ppm_frames(data)
+                assert (width, height) == (WIDTH, HEIGHT)
+                assert len(frames) == int(member["frames"]["num"])
+            else:
+                rate, samples = read_pcm_wav(data)
+                assert rate == SAMPLE_RATE
+                assert len(samples) == int(member["samples"]["num"]) * 2
+            member.pop("locator")
+            member.pop("digest")
+    for definition in basis["definitions"]:
+        for member in definition["members"]:
+            member.pop("locator")
+            member.pop("digest")
+    for source in (doc, basis):
+        for track in source["film"]["tracks"]:
+            for item in track["items"]:
+                for pin in item.get("pins") or []:
+                    pin.pop("digest", None)
+    assert doc == basis
+
+    before = {path.relative_to(RENDERABLE): hashlib.sha256(path.read_bytes()).hexdigest()
+              for path in sorted(RENDERABLE.rglob("*")) if path.is_file()}
+    subprocess.run([sys.executable, str(RENDERABLE / "generate_media.py")],
+                   cwd=ROOT, check=True)
+    after = {path.relative_to(RENDERABLE): hashlib.sha256(path.read_bytes()).hexdigest()
+             for path in sorted(RENDERABLE.rglob("*")) if path.is_file()}
+    assert before == after
+
+
+def test_uf2_renderable_cafe_example_renders(tmp_path):
+    out = tmp_path / "out"
+    summary = render_document(RENDERABLE / "cafe.json", out, (0, 144))
+    assert summary["loss_notices"] == []
+    assert_frame(out / "frame_000000.ppm", expected_basis_rgb(0))
+    assert_frame(out / "frame_000131.ppm", expected_basis_rgb(131))
+    assert_audio(out / "audio.wav", 0, TOTAL_SAMPLES)
+
+
+def _renderable_copy(tmp_path, mutate):
+    import shutil
+    dest = tmp_path / "cafe"
+    shutil.copytree(RENDERABLE, dest)
+    doc_path = dest / "cafe.json"
+    raw = json.loads(doc_path.read_text(encoding="utf-8"))
+    mutate(raw)
+    doc_path.write_text(json.dumps(raw, ensure_ascii=False), encoding="utf-8")
+    return dest, doc_path
+
+
+def test_uf3_renderer_reports_compose_facts_it_does_not_apply(tmp_path):
+    def add_use_style(raw):
+        raw["film"]["tracks"][0]["items"][0]["extensions"] = {
+            "teimlein.compose": {
+                "opacity": {"num": "1", "den": "2", "unit": "linear"}}}
+
+    dest, doc = _renderable_copy(tmp_path, add_use_style)
+    summary = render_document(doc, dest / "out", (0, 72))
+    assert [notice["path"] for notice in summary["loss_notices"]] == [
+        "film/tracks[0]/items[0]/extensions/teimlein.compose"]
+    notice = summary["loss_notices"][0]
+    assert notice["feature"] == "teimlein.compose"
+    assert notice["class"] == "export-only"
+    assert notice["fields"] == ["opacity"]
+    # The extension is not interpreted: pixels are the plain basis ones.
+    assert_frame(dest / "out" / "frame_000000.ppm", expected_basis_rgb(0))
+    assert_frame(dest / "out" / "frame_000071.ppm", expected_basis_rgb(71))
+
+    # A range that does not contain the styled use reports nothing.
+    summary = render_document(doc, dest / "out2", (72, 144))
+    assert summary["loss_notices"] == []
+
+    # Film-level facts are reported whatever the range.
+    def add_film_facts(raw):
+        raw["film"]["extensions"] = {"teimlein.compose": {"effects": []}}
+
+    dest2, doc2 = _renderable_copy(tmp_path / "film", add_film_facts)
+    proc = run_cli(doc2, dest2 / "cli-out", "0..2")
+    assert proc.returncode == 0, proc.stderr
+    assert "loss: film/extensions/teimlein.compose" in proc.stderr
+    assert "teimlein.compose ignored by renderer" in proc.stderr

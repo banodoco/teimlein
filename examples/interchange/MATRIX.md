@@ -60,3 +60,11 @@ Notes:
 - "Stock OTIO opens it" is never "profile-valid": a native-only
   range edit and a stripped pin both open in stock OTIO and both
   fail `check_profile` with `INVALID_SCHEMA`.
+- `winter-pinned.json` / `winter-pinned.otio` is the Winter variant
+  whose `interior` use carries a pin to `cafe-v7`; stripping that
+  clip's `metadata.p` is refused the same way.
+- Flattened rows pinned by test: `item-order` and frame-exact
+  `gap-duration` stay `exact` when flattened; `handles` is
+  `requires-convention` in the profile and `export-only` flattened;
+  a non-frame-exact authored gap is `requires-convention` in the
+  profile and `export-only` flattened.

@@ -69,7 +69,16 @@ catalogued: an unknown or malformed field is ``INVALID_SCHEMA``.
   placement, in whole film frames; the region is
   ``[cut - handles.to, cut + handles.from)``.  Both inputs contribute
   in the region with linear weights and the ordinary layers of that
-  track yield to them.  Two transitions on one track with overlapping
+  track yield to them.  Ordinary (non-transition) contributors follow
+  the half-open placement windows of Sections 3.2 and 6.1: a placement
+  is listed at a frame only when ``start <= frame < end``.  Inside a
+  transition region the two dissolve inputs are instead listed as
+  labelled transition contributors (``role`` is
+  ``"transition_contributor"``, with ``transition_id``,
+  ``handle_local`` and ``in_placement_window``), so a handle input
+  outside its own window (the outgoing side at or after the cut, the
+  incoming side before it) is never mistaken for an ordinary layer.
+  Two transitions on one track with overlapping
   regions, one cut twice included, are ``INVALID_SCHEMA``.  A missing
   or fractional handle is ``INVALID_SCHEMA`` / ``INVALID_TIME``; a
   handle that runs past the body or member is
@@ -475,7 +484,8 @@ class _Composer:
 
     # -- evaluation -----------------------------------------------------
 
-    def _entry(self, placement, laid, position, weight=None):
+    def _entry(self, placement, laid, position, weight=None,
+               transition_id=None):
         entry = {"placement": placement.path, "track_id": placement.track_id,
                  "family": placement.track_family}
         who = self.ctx.resolution(placement)
@@ -485,6 +495,18 @@ class _Composer:
         entry.update(definition=who.definition, revision=who.revision,
                      member=who.member, status="output",
                      local=str(local), clip_id=clip, source_index=index)
+        if transition_id is not None:
+            # A dissolve input inside the transition region.  It may
+            # sit outside its own half-open placement window (handle
+            # media), so label it and state the handle-local time and
+            # the window fact explicitly instead of presenting it as
+            # an ordinary contributor.
+            entry.update(role="transition_contributor",
+                         transition_id=transition_id,
+                         handle_local=str(local),
+                         in_placement_window=bool(
+                             laid.parent.start <= position
+                             < laid.parent.end))
         if placement.track_family == "picture":
             style = self.item_style.get(placement.path, _DEFAULT_STYLE)
             entry["opacity"] = style["opacity"].at(local)
@@ -519,7 +541,9 @@ class _Composer:
                     placement = self.ctx.index.placement(tr[side])
                     laid = self.ctx.layouts()[ti][placement.item_index]
                     if laid.status == "output":
-                        layers.append(self._entry(placement, laid, position, weight))
+                        layers.append(self._entry(
+                            placement, laid, position, weight,
+                            transition_id=tr["id"]))
             if yielded:
                 continue
             for laid in self.ctx.layouts()[ti]:
@@ -636,7 +660,9 @@ def _human(plan):
         for layer in entry["layers"]:
             lines.append(f"  {layer['track_id']}/{layer['placement'].split('/')[-1]} "
                          f"local={layer.get('local')} source={layer.get('source_index')} "
-                         f"opacity={layer.get('opacity')} weight={layer.get('weight', '-')}")
+                         f"opacity={layer.get('opacity')} weight={layer.get('weight', '-')} "
+                         f"role={layer.get('role', 'contributor')} "
+                         f"handle_local={layer.get('handle_local', '-')}")
         for effect in entry["effects"]:
             lines.append(f"  effect {effect['id']} value={effect['value']} on "
                          + ",".join(effect["layers"]))

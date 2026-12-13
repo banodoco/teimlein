@@ -29,6 +29,15 @@ diagnostics; capability faults (unknown effect kinds, required
 producer claims) never block a read and are reported separately,
 exactly as in ``open_timeline.text`` validation.
 
+Command line (``python3 -m open_timeline.otio_profile ...``):
+``write VIEW.json [-o OUT.otio]``, ``check FILE.otio``,
+``read FILE.otio [-o VIEW.json]`` and
+``export-flattened VIEW.json [-o OUT.otio]``.  Without ``-o`` the
+JSON text goes to stdout.  Exit codes: 0 ok, 1 refused (Section 11
+diagnostics as JSON on stderr, nothing written), 2 unreadable
+(missing or unreadable input or output path).  A refused import
+retains the original file byte for byte.
+
 Decisions
 ---------
 
@@ -71,13 +80,22 @@ behaviour consistent with it.
    or across an internal body gap they differ from placed time and
    from the declared film duration. Its ``editable`` flag is the
    checker verdict on the same bytes.
+8. Foreign native metadata on a profile clip (any ``metadata`` key
+   other than ``p`` on a ``Clip.2``, for example
+   ``metadata.resolve``) is never silently dropped: the reader and
+   checker refuse it whole with ``PRESERVATION_REQUIRED``
+   (Section 10.2), because a rewrite through this profile cannot
+   carry it natively. Extra native fields outside ``metadata``
+   remain inert optional data (decision 2).
 """
 
 from __future__ import annotations
 
+import argparse
 import copy
 import json
 import math
+import sys
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -96,6 +114,7 @@ __all__ = [
     "loss_report",
     "export_flattened",
     "readable_cut",
+    "main",
 ]
 
 _REMATCH = "recompute the native projection from metadata.p facts"
@@ -718,6 +737,35 @@ def _subset_diffs(expected, actual, path, out):
         out.append(_mismatch(path, expected, actual))
 
 
+def _foreign_metadata_diags(profile):
+    """Refusals for foreign native metadata on profile clips (decision 8)."""
+    diags = []
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            if node.get("OTIO_SCHEMA") == "Clip.2":
+                metadata = node.get("metadata")
+                if isinstance(metadata, dict):
+                    for key in sorted(set(metadata) - {"p"}):
+                        diags.append(_diag(
+                            "operation", "PRESERVATION_REQUIRED",
+                            f"{path}/metadata/{key}" if path
+                            else f"metadata/{key}",
+                            "metadata.p only on a profile clip",
+                            metadata[key],
+                            "move the foreign metadata into a "
+                            "metadata.p extensions envelope or keep "
+                            "the original bytes"))
+            for key, value in node.items():
+                walk(value, f"{path}/{key}" if path else str(key))
+        elif isinstance(node, list):
+            for index, value in enumerate(node):
+                walk(value, f"{path}[{index}]")
+
+    walk(profile, "")
+    return _sorted(diags)
+
+
 def _analyze(source):
     """Profile tree, recovered view or None, blocking and capability diags."""
     try:
@@ -730,8 +778,9 @@ def _analyze(source):
             "SerializableCollection.1 object", type(profile).__name__,
             "supply one OTIO profile object")], []
     shape = _shape_diags(profile)
-    if shape:
-        return profile, None, shape, []
+    foreign = _foreign_metadata_diags(profile)
+    if shape or foreign:
+        return profile, None, _sorted(shape + foreign), []
     try:
         view = _reconstruct(profile)
     except (KeyError, TypeError, AttributeError, IndexError) as exc:
@@ -1106,3 +1155,104 @@ def readable_cut(source):
         "stacks": stacks,
         "diagnostics": diagnostics,
     }
+
+
+# ---------------------------------------------------------------------------
+# Command line: write / check / read / export-flattened
+# ---------------------------------------------------------------------------
+
+def _build_parser():
+    parser = argparse.ArgumentParser(
+        prog="python3 -m open_timeline.otio_profile",
+        description="Write, check, read and flatten OTIO 0.18.1 "
+                    "profile documents (Section 5).")
+    sub = parser.add_subparsers(dest="command", required=True)
+    write = sub.add_parser("write", help="write a profile from a view")
+    write.add_argument("path", help="editable view .json document")
+    write.add_argument("-o", "--out", dest="output", default=None,
+                       help="output .otio file (default: stdout)")
+    check = sub.add_parser("check", help="check a profile document")
+    check.add_argument("path", help="OTIO profile .otio document")
+    read = sub.add_parser("read", help="recover the view from a profile")
+    read.add_argument("path", help="OTIO profile .otio document")
+    read.add_argument("-o", "--out", dest="output", default=None,
+                      help="output view .json file (default: stdout)")
+    flat = sub.add_parser(
+        "export-flattened",
+        help="export the native cut without metadata.p (never editable)")
+    flat.add_argument("path", help="editable view .json document")
+    flat.add_argument("-o", "--out", dest="output", default=None,
+                      help="output .otio file (default: stdout)")
+    return parser
+
+
+def _emit_diagnostics(diagnostics, stream):
+    print(json.dumps(list(diagnostics), ensure_ascii=False, indent=2,
+                     default=str), file=stream)
+
+
+def _read_input(path):
+    """Input bytes, or a Section 11 diagnostic for an unreadable path."""
+    try:
+        return Path(path).read_bytes(), None
+    except OSError as exc:
+        return None, _diag(
+            "structure", "INVALID_SCHEMA", "document",
+            "readable profile or view file",
+            exc.strerror or "unreadable",
+            "supply a readable .json or .otio path")
+
+
+def _write_output(text_value, output):
+    """True on success; on an unreadable output path, report and False."""
+    if output is None:
+        sys.stdout.write(text_value)
+        return True
+    try:
+        Path(output).write_text(text_value, encoding="utf-8")
+    except OSError as exc:
+        _emit_diagnostics([_diag(
+            "structure", "INVALID_SCHEMA", "output",
+            "writable output file", exc.strerror or "unwritable",
+            "supply a writable output path")], sys.stderr)
+        return False
+    return True
+
+
+def main(argv=None):
+    """CLI entry point; returns 0 ok, 1 refused, 2 unreadable."""
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 2
+    data, unreadable = _read_input(args.path)
+    if unreadable is not None:
+        _emit_diagnostics([unreadable], sys.stderr)
+        return 2
+    try:
+        if args.command == "check":
+            diagnostics = check_profile(data)
+            if diagnostics:
+                _emit_diagnostics(diagnostics, sys.stderr)
+                return 1
+            print("valid")
+            return 0
+        if args.command == "write":
+            text_value = dumps_profile(write_profile(data))
+        elif args.command == "read":
+            view = read_profile(data)
+            text_value = json.dumps(view, ensure_ascii=False, indent=2,
+                                    allow_nan=False) + "\n"
+        else:  # export-flattened
+            text_value = dumps_profile(export_flattened(data)["profile"])
+    except ProfileError as exc:
+        _emit_diagnostics(exc.diagnostics or [exc.diagnostic], sys.stderr)
+        return 1
+    if not _write_output(text_value, args.output):
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

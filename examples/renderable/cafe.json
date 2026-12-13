@@ -1,0 +1,259 @@
+{
+  "schema_version": 0,
+  "profile_id": "provisional.open-timeline/otio-profile@0",
+  "otio_version": "0.18.1",
+  "document_id": "doc/cafe-twice",
+  "title": "Café twice",
+  "clock": {
+    "fps": {
+      "num": "24",
+      "den": "1",
+      "unit": "frames_per_second"
+    },
+    "sample_rate": 48000
+  },
+  "definitions": [
+    {
+      "id": "cafe",
+      "revision": 7,
+      "members": [
+        {
+          "id": "A",
+          "locator": "media/cafe-a.ppm",
+          "digest": "sha256:1a3eded257f0cf8ee16e9323497faf092696770eaaa5f8a9fe94f2f43c6a09a3",
+          "frames": {
+            "num": "96",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "A",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "96",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "cafe",
+      "revision": 8,
+      "members": [
+        {
+          "id": "B",
+          "locator": "media/cafe-b.ppm",
+          "digest": "sha256:e9a6e59b0be88351938e4abbde10593bd643997fe668ead4e337a2a883c95101",
+          "frames": {
+            "num": "96",
+            "den": "1",
+            "unit": "frames"
+          }
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "B",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "96",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "score",
+      "revision": 1,
+      "members": [
+        {
+          "id": "S",
+          "locator": "media/score-s.wav",
+          "digest": "sha256:d3ad925225da291bf93d767f658a6b2966a675ba2bd772c9276de57810d11967",
+          "samples": {
+            "num": "288000",
+            "den": "1",
+            "unit": "samples"
+          },
+          "sample_rate": 48000
+        }
+      ],
+      "body": {
+        "items": [
+          {
+            "item_id": "c1",
+            "kind": "clip",
+            "member": "S",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "samples"
+            },
+            "duration": {
+              "num": "288000",
+              "den": "1",
+              "unit": "samples"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "defaults": [
+    {
+      "definition": "cafe",
+      "family": "picture",
+      "revision": 7,
+      "member": "A"
+    },
+    {
+      "definition": "score",
+      "family": "audio",
+      "revision": 1,
+      "member": "S"
+    }
+  ],
+  "film": {
+    "id": "C0",
+    "duration": {
+      "num": "144",
+      "den": "1",
+      "unit": "frames"
+    },
+    "tracks": [
+      {
+        "id": "picture",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "u1",
+            "kind": "use",
+            "name": "Café",
+            "definition": "cafe",
+            "in": {
+              "num": "24",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "72",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            }
+          },
+          {
+            "item_id": "u2",
+            "kind": "use",
+            "name": "Café",
+            "definition": "cafe",
+            "in": {
+              "num": "24",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "72",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "note": "two visits",
+            "extensions": {
+              "vendor.extra": {
+                "k": [
+                  0,
+                  false,
+                  "é"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "music",
+        "family": "audio",
+        "items": [
+          {
+            "item_id": "score",
+            "kind": "use",
+            "definition": "score",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "samples"
+            },
+            "duration": {
+              "num": "288000",
+              "den": "1",
+              "unit": "samples"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "effects": [
+              {
+                "id": "gain-score",
+                "kind": "gain",
+                "family": "audio",
+                "value": {
+                  "num": "1",
+                  "den": "1",
+                  "unit": "linear"
+                },
+                "enabled": true
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

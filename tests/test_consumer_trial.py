@@ -5,10 +5,11 @@ The consumer in ``trials/consumer/consumer.py`` is written only from
 imports the reference implementation either: expectations come from
 the consumer or from hand-derived contract values, and every
 reference result is obtained by driving the documented CLIs and
-clients in subprocesses, exactly as a user would. Where a reference
-behaviour diverges from the spec-derived consumer prediction
-(compose layer listing, UF-7 in the scorecard), the divergence is
-asserted exactly and stated plainly instead of being smoothed over.
+clients in subprocesses, exactly as a user would. OCD-11b fixed
+UF-1 (OTIO profile CLI), UF-3 (renderer loss notices), UF-7
+(compose transition-contributor labelling) and UF-2 (renderable
+example); UF-6 is disclosed in docs/COMPATIBILITY.md. The step
+functions assert the fixed behaviour exactly.
 """
 
 import ast
@@ -66,11 +67,23 @@ def test_step1_open_validate_outline_and_local_time(tmp_path):
         "192": 96, "240": 192, "264": None, "288": 0, "479": 191}
     assert details["consumer_windows"]["W/picture/interior"] == [192, 480]
     assert details["consumer_windows"]["W/music/score"] == [0, 1440000]
-    # UF-7: exactly the two compose-only layers, nothing else.
-    extras = [(e["frame"], e["placement"])
-              for e in details["compose_extra_layers_uf7"]]
-    assert sorted(extras) == [(191, "W/picture/interior"),
-                              (192, "W/picture/arrival")]
+    # UF-7 fixed: no unlabelled extras; both dissolve inputs at 191
+    # and 192 are labelled transition contributors.
+    assert details["compose_unlabelled_extras_uf7"] == []
+    transition = {(e["frame"], e["placement"]): e
+                  for e in details["compose_transition_contributors_uf7"]}
+    assert sorted(transition) == [
+        (191, "W/picture/arrival"), (191, "W/picture/interior"),
+        (192, "W/picture/arrival"), (192, "W/picture/interior")]
+    assert all(e["role"] == "transition_contributor"
+               and e["transition_id"] == "arrive"
+               for e in transition.values())
+    assert transition[(191, "W/picture/interior")]["handle_local"] == "23"
+    assert transition[(191, "W/picture/interior")]["in_placement_window"] is False
+    assert transition[(192, "W/picture/arrival")]["handle_local"] == "192"
+    assert transition[(192, "W/picture/arrival")]["in_placement_window"] is False
+    assert transition[(192, "W/picture/interior")]["handle_local"] == "24"
+    assert transition[(192, "W/picture/interior")]["source_index"] == 96
 
 
 def test_step2_scoped_edit_windows_and_identity(tmp_path):
@@ -102,6 +115,16 @@ def test_step3_render_refusals_and_frame_labels(tmp_path):
     assert details["cafe"]["mismatches"] == []
     assert details["cafe_trimmed"]["frame_131"]["got"] == (84, 0, 0)
     assert details["cafe_trimmed"]["frame_132"]["got"] == (0, 0, 0)
+    # UF-2 fixed: the checked-in renderable example renders as-is.
+    assert details["cafe_renderable_example"]["mismatches"] == []
+    assert details["cafe_renderable_example"]["frames_checked"] == 144
+    assert details["cafe_renderable_example"]["frame_0"] == (25, 0, 0)
+    assert details["cafe_renderable_example"]["frame_131"] == (84, 0, 0)
+    # UF-3 fixed: Winter's compose facts are reported, not dropped.
+    notices = details["winter_renderable"]["renderer_loss_notices"]
+    assert any("film/extensions/teimlein.compose" in line for line in notices)
+    assert any("teimlein.compose" in line and "ignored" in line
+               for line in notices)
     assert details["winter_renderable"]["mismatches"] == []
     assert details["winter_renderable"]["frames_checked"] == 720
     # UF-6: snow occludes, titles win only inside [48, 192).
@@ -113,7 +136,9 @@ def test_step4_interchange_stock_reader(tmp_path):
     failures, details = trial.step_interchange(tmp_path)
     assert failures == []
     assert details["byte_identical_to_checked_in_winter_otio"] is True
-    assert details["otio_profile_module_no_args_exit"] == 0
+    assert details["otio_cli_write_exit"] == 0
+    assert details["otio_cli_check_exit"] == 0
+    assert details["otio_profile_module_no_args_exit"] == 2
     assert details["otio_profile_module_no_args_stdout"] == ""
     assert details["stock_timeline_name"] == "W"
     assert details["stock_track_order"] == [
@@ -174,6 +199,38 @@ def test_step6_benchmark_clients_print_medians(tmp_path, capsys):
     assert result["parity"]["typescript_batch_identical_to_python"] is True
 
 
+def test_hosted_bench_parsing_from_line_and_file(tmp_path):
+    line = ('OCD11-BENCH medians_ms={"python_inspect_ms": 75.4, '
+            '"python_batch_ms": 112.3, "typescript_inspect_ms": 103.7, '
+            '"typescript_batch_ms": 142.5} runs=7 python=3.12.16 '
+            'node=v22.23.5')
+    hosted = trial.parse_hosted_bench(line)
+    assert hosted["medians_ms"] == {
+        "python_inspect_ms": 75.4, "python_batch_ms": 112.3,
+        "typescript_inspect_ms": 103.7, "typescript_batch_ms": 142.5}
+    assert (hosted["runs"], hosted["python"], hosted["node"]) == (
+        7, "3.12.16", "v22.23.5")
+    path = tmp_path / "hosted.txt"
+    path.write_text(
+        line + "\nGitHub-hosted ubuntu-24.04, [run 49061950064]"
+        "(https://github.com/banodoco/teimlein/actions/runs/49061950064"
+        "/job/150915368245) on `15a63aff`\n", encoding="utf-8")
+    hosted = trial.parse_hosted_bench(str(path))
+    assert hosted["run"] == "49061950064"
+    assert hosted["environment"] == "ubuntu-24.04"
+    assert hosted["commit"] == "15a63aff"
+    assert trial._hosted_bullet(hosted) == (
+        "- Hosted (different environment): GitHub-hosted ubuntu-24.04, "
+        "Python 3.12.16, Node v22.23.5, [run 49061950064]"
+        "(https://github.com/banodoco/teimlein/actions/runs/49061950064"
+        "/job/150915368245) on `15a63aff`, medians of 7 runs: "
+        "Python inspect 75.4 ms, Python batch 112.3 ms, "
+        "TypeScript inspect 103.7 ms, TypeScript batch 142.5 ms "
+        "(recorded by the orchestrator from the `OCD11-BENCH` log line).")
+    with pytest.raises(ValueError):
+        trial.parse_hosted_bench("no medians here")
+
+
 def test_scorecard_lists_steps_losses_and_findings():
     text = (TRIAL_DIR / "SCORECARD.md").read_text(encoding="utf-8")
     for step in ("1-open-validate-outline", "2-scoped-edit", "3-render",
@@ -182,6 +239,17 @@ def test_scorecard_lists_steps_losses_and_findings():
     for code in ("UF-1", "UF-2", "UF-3", "UF-4",
                  "UF-5", "UF-6", "UF-7", "UF-8"):
         assert code in text
+    assert "**UF-6** (disclosed)" in text
+    assert text.count("(fixed)") >= 7
+    assert "to be recorded by orchestrator" not in text
+    # Hosted medians are a bullet alongside the local medians, keeping
+    # the run, link, Python version and all four medians exactly.
+    assert "- Hosted (different environment): GitHub-hosted ubuntu-24.04, " \
+        "Python 3.12.16, Node v22.23.5, [run 49061950064]" \
+        "(https://github.com/banodoco/teimlein/actions/runs/49061950064" \
+        "/job/150915368245) on `15a63aff`, medians of 7 runs: " \
+        "Python inspect 75.4 ms, Python batch 112.3 ms, " \
+        "TypeScript inspect 103.7 ms, TypeScript batch 142.5 ms" in text
     assert "stock" in text.lower()
     assert "profile reader" in text.lower()
     # Consumer numbers in the scorecard must still be the consumer's.
