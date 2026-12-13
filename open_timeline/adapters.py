@@ -40,7 +40,12 @@ deliberate trust decision). The producer starts in its own session
 (``start_new_session=True``); on timeout, on exceeding the output
 byte bound, and after a normal exit of the direct child the whole
 process group is killed (``os.killpg``), so a grandchild the producer
-spawned does not survive a successful run. Stdout and stderr
+spawned does not survive a successful run. The leader's exit is
+detected without reaping it where the platform allows
+(``os.waitid`` with ``WNOWAIT``), the group is killed while the
+zombie leader still pins its pgid, the leader is only then reaped
+with ``wait()``, and group emptiness is polled for about 2 s (see
+``_leader_exited`` for the portable fallback). Stdout and stderr
 are streamed in bounded chunks and counted against
 ``_MAX_OUTPUT_BYTES`` as they arrive: bytes beyond the bound are
 discarded, never buffered, and the run fails as oversized instead of
@@ -87,7 +92,13 @@ Decisions
   be ``{"path": ..., "root": ..., "sha256": ...}`` (``digest``
   accepted as an alias for ``sha256``).
 - Timeout, overflow, and a normal exit kill the whole process
-  group, not only the producer process. A producer that exits while
+  group, not only the producer process. The leader's exit is
+  detected without reaping it (``os.waitid`` with ``WNOWAIT`` where
+  available; the documented ``poll()`` fallback in
+  ``_leader_exited`` otherwise), the group is killed before
+  ``wait()`` reaps the leader so its pgid cannot be recycled into
+  an unrelated group first, and emptiness is then polled with
+  ``os.killpg(pgid, 0)`` for about 2 s. A producer that exits while
   a group grandchild still holds its stdout pipe therefore reports
   the timeout, because the response stream never ended within the
   bound. For a pinned entry the digest is verified on the admitted
@@ -818,6 +829,57 @@ def _kill_group(proc):
             pass
 
 
+def _leader_exited(proc):
+    """True once the leader exited, without reaping it where possible.
+
+    Detection uses ``os.waitid(os.P_PID, proc.pid, os.WEXITED |
+    os.WNOHANG | os.WNOWAIT)``: a non-None result with ``si_pid``
+    nonzero means the leader exited, and ``WNOWAIT`` leaves the
+    zombie in place, so its pid (and pgid) cannot be recycled until
+    the caller kills the group and only then calls ``wait()``.
+    Portable fallback: a platform without ``os.waitid``/``WNOWAIT``
+    (or where ``waitid`` raises ``OSError``) detects exit with
+    ``proc.poll()``, which does reap the leader; on those platforms
+    the post-exit ``killpg`` keeps a residual recycled-pgid race
+    that cannot be closed without a non-reaping wait.
+    """
+    if callable(getattr(os, "waitid", None)) and hasattr(os, "WNOWAIT") \
+            and hasattr(os, "P_PID") and hasattr(os, "WEXITED") \
+            and hasattr(os, "WNOHANG"):
+        try:
+            info = os.waitid(os.P_PID, proc.pid,
+                             os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except OSError:
+            return proc.poll() is not None
+        return info is not None and info.si_pid != 0
+    return proc.poll() is not None
+
+
+def _wait_group_gone(pgid, timeout=2.0):
+    """Poll until the process group is gone (bounded, about 2 s).
+
+    ``os.killpg(pgid, 0)`` raises ``ProcessLookupError`` (ESRCH)
+    once no member remains, which ends the poll. ``PermissionError``
+    (EPERM) means the group exists but may not be signalled by this
+    user, so it is tolerated and polling continues until the bound.
+    Runs after the leader has been reaped and sends no delivery
+    signal (0 only), so it cannot signal a recycled group.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            pass
+        except OSError:
+            return
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.01)
+
+
 def _run_bounded(command, request_bytes, env, staging, timeout):
     """Run one producer, streaming both pipes against the byte bound.
 
@@ -827,12 +889,17 @@ def _run_bounded(command, request_bytes, env, staging, timeout):
     and discarded, never buffered. On timeout, on overflow, and
     after a normal exit of the direct child the whole process group
     is killed (SIGKILL, tolerating an already-empty group), so a
-    detached grandchild does not outlive a successful run.
+    detached grandchild does not outlive a successful run. The
+    leader's exit is peeked without reaping (``_leader_exited``), the
+    group is killed before ``wait()`` reaps the leader, and group
+    emptiness is polled afterwards for about 2 s
+    (``_wait_group_gone``).
     """
     proc = subprocess.Popen(
         command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.PIPE, env=env, cwd=staging,
         start_new_session=True)
+    pgid = proc.pid
     counts = {"stdout": 0, "stderr": 0}
     chunks = {"stdout": [], "stderr": []}
     overflow = []
@@ -880,29 +947,37 @@ def _run_bounded(command, request_bytes, env, staging, timeout):
     timed_out = False
     while True:
         if overflow:
-            _kill_group(proc)
             break
-        if proc.poll() is not None \
+        if _leader_exited(proc) \
                 and not any(t.is_alive() for t in readers):
             break
         if time.monotonic() >= deadline:
             timed_out = True
-            _kill_group(proc)
             break
         time.sleep(0.01)
-    # Killed on every exit path, a normal exit included, before
-    # wait() reaps the leader: its pgid therefore cannot be recycled
-    # here, and an already-empty group (ESRCH) is tolerated inside
-    # _kill_group. The direct child's exit status is unaffected.
+    # Killed on every exit path, a normal exit included, before any
+    # wait() reaps the leader: _leader_exited peeked with WNOWAIT, so
+    # the zombie leader still holds its pid, its pgid cannot have
+    # been recycled yet, and an already-empty group (ESRCH) is
+    # tolerated inside _kill_group. The portable poll() fallback
+    # documented on _leader_exited is the exception: there the
+    # leader is already reaped and the residual recycled-pgid race
+    # remains. The direct child's exit status is unaffected.
     _kill_group(proc)
     try:
         returncode = proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
+        # The leader is still unreaped (wait timed out), so this
+        # second kill still targets the pinned pgid, not a recycle.
         _kill_group(proc)
         try:
             returncode = proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             returncode = proc.poll()
+    # The SIGKILL has been delivered and the leader reaped; poll the
+    # (now signal-0-only) group until empty, bounded at about 2 s,
+    # so success is never reported while members still live.
+    _wait_group_gone(pgid)
     for thread in readers:
         thread.join(timeout=2)
     writer.join(timeout=2)

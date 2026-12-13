@@ -665,34 +665,76 @@ def test_pinned_swap_after_first_check_before_staging_refused(
     assert not out.exists()
 
 
-def _pid_alive(pid):
+def _stat_fields(pid):
+    text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    # Fields after comm (field 2): index 0 is field 3 (state) and
+    # index 19 is field 22 (starttime).
+    return text.rsplit(")", 1)[-1].split()
+
+
+def _start_time_matches(pid, start_time):
+    try:
+        fields = _stat_fields(pid)
+    except OSError:
+        return False
+    return len(fields) > 19 and fields[19] == str(start_time)
+
+
+def _pid_alive(pid, start_time):
+    try:
+        fields = _stat_fields(pid)
+    except FileNotFoundError:
+        return False
+    except PermissionError:
+        # The recorded start time cannot be confirmed to match this
+        # pid, so PermissionError alone is treated as not alive.
+        return False
+    except OSError:
+        return False
+    if len(fields) <= 19 or fields[19] != str(start_time):
+        return False  # pid reused: not the recorded grandchild
+    if fields[0] == "Z":
+        return False  # a zombie is dead; only its adoptive parent reaps it
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
-    try:
-        text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except OSError:
-        return True
-    # A zombie is dead; only its adoptive parent can reap it.
-    return text.rsplit(")", 1)[-1].split()[0] != "Z"
+        return True  # start time confirmed above; the process exists
+    return True
 
 
 @pytest.mark.skipif(sys.platform != "linux",
                     reason="process-group behaviour is exercised on Linux")
 def test_detached_grandchild_does_not_outlive_successful_run(tmp_path):
     pidfile = tmp_path / "grandchild.pid"
-    stub = _write_stub(tmp_path, "detached.py", (
-        "import json, subprocess, sys\n"
+    ready = tmp_path / "grandchild.ready"
+    # The grandchild records pid and start time (field 22 of
+    # /proc/self/stat), then the ready marker; the producer waits
+    # for that marker before replying, so the post-exit kill always
+    # lands on a fully started process.
+    grandchild_code = (
+        "import os, time\n"
         "from pathlib import Path\n"
+        "stat = Path('/proc/self/stat').read_text(encoding='utf-8')\n"
+        "start_time = stat.rsplit(')', 1)[-1].split()[19]\n"
+        f"Path({str(pidfile)!r}).write_text(\n"
+        "    f'{os.getpid()} {start_time}\\n', encoding='utf-8')\n"
+        f"Path({str(ready)!r}).write_text('ready', encoding='utf-8')\n"
+        "time.sleep(30)\n")
+    stub = _write_stub(tmp_path, "detached.py", (
+        "import json, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        f"grandchild_code = {grandchild_code!r}\n"
         "grandchild = subprocess.Popen(\n"
-        "    [sys.executable, '-c', 'import time; time.sleep(30)'],\n"
+        "    [sys.executable, '-c', grandchild_code],\n"
         "    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,\n"
         "    stderr=subprocess.DEVNULL)\n"
-        f"Path({str(pidfile)!r}).write_text(\n"
-        "    str(grandchild.pid), encoding='utf-8')\n"
+        "wait_deadline = time.monotonic() + 10\n"
+        "while time.monotonic() < wait_deadline:\n"
+        f"    if Path({str(ready)!r}).exists():\n"
+        "        break\n"
+        "    time.sleep(0.01)\n"
         "req = json.load(sys.stdin)\n"
         "w, h = req['geometry']['width'], req['geometry']['height']\n"
         "ch = 4 if req['alpha'] else 3\n"
@@ -706,17 +748,21 @@ def test_detached_grandchild_does_not_outlive_successful_run(tmp_path):
         Admission.allow("example.detached", stub), tmp_path / "out",
         local_times=[0], geometry=GEOMETRY, alpha=False, audio=False)
     assert result["frames"][0]["pixels"][0] == [0, 0, 0]
-    pid = int(pidfile.read_text(encoding="utf-8"))
+    pid_text, start_time = pidfile.read_text(encoding="utf-8").split()
+    pid = int(pid_text)
     try:
-        deadline = time.monotonic() + 5
-        while _pid_alive(pid) and time.monotonic() < deadline:
+        deadline = time.monotonic() + 10
+        while _pid_alive(pid, start_time) \
+                and time.monotonic() < deadline:
             time.sleep(0.05)
-        assert not _pid_alive(pid), f"grandchild {pid} survived the run"
+        assert not _pid_alive(pid, start_time), \
+            f"grandchild {pid} survived the run"
     finally:
-        try:
-            os.kill(pid, signal.SIGKILL)
-        except OSError:
-            pass
+        if _start_time_matches(pid, start_time):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------------------
