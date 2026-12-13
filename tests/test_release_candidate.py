@@ -10,6 +10,7 @@ fresh venv, no full suite); the full replay runs from
 ``tools/replay_release.py`` on the hosted clean host. No network.
 """
 
+import os
 import hashlib
 import importlib.util
 import json
@@ -187,3 +188,12 @@ def test_replay_quick_runs_documented_subset(candidate, tmp_path):
     probe = by_name["opentimelineio version probe"]
     if probe["status"] == "pass":
         assert probe["stdout_tail"].strip() == identity.OTIO_VERSION
+
+
+def test_replay_relative_work_dir_is_resolved(candidate, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = replay_release.run_replay(
+        candidate["archive"], candidate["manifest_path"],
+        "relative-work", quick=True)
+    assert os.path.isabs(result["work_dir"]), result["work_dir"]
+    assert result["ok"] is True

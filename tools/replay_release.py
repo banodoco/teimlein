@@ -213,7 +213,7 @@ def run_replay(archive_path, manifest_path, work_dir, *, quick=False) -> dict:
     """Full (or ``quick`` subset) replay; returns the result dict."""
     archive_path = Path(archive_path)
     manifest = load_manifest(manifest_path)
-    work = Path(work_dir)
+    work = Path(work_dir).resolve()
     result = {
         "ok": False,
         "unpublished": True,
