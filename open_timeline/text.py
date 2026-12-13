@@ -45,6 +45,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from open_timeline import identity
+from open_timeline import producers
 from open_timeline.clock import Clock as _PreciseClock
 
 __all__ = [
@@ -65,7 +66,6 @@ _NUMBER_RE = re.compile(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?")
 _MAX_DEPTH = 200
 _ADMITTED_EFFECTS = ("gain",)
 _WHITESPACE = " \t\n\r"
-_PRODUCER_KEY = "vendor.producer"
 
 
 class _ExactNumber(Decimal):
@@ -519,55 +519,12 @@ def _extension_diagnostics(data):
 def _required_producer_diagnostics(data):
     """Section 9-10 capability faults for explicit required producer claims.
 
-    Only the exact ``vendor.producer`` extension key whose value is an
-    object carrying boolean ``required: true`` counts. Optional opaque
-    data (``required`` absent, false, or non-boolean, any other key, or
-    a nested ``required`` inside another value) stays inert, and no
-    producer is ever executed or probed here.
+    Delegates to the one shared capability check in
+    ``open_timeline.producers`` so validation and rendering recognise
+    the same required capability identically. Optional opaque data
+    stays inert, and no producer is ever executed or probed here.
     """
-    diags = []
-    if not isinstance(data, dict):
-        return diags
-
-    def check_node(node, path):
-        if not isinstance(node, dict):
-            return
-        ext = node.get("extensions")
-        if not isinstance(ext, dict):
-            return
-        claim = ext.get(_PRODUCER_KEY)
-        if isinstance(claim, dict) and claim.get("required") is True:
-            diags.append(_diag(
-                "capability", "UNSUPPORTED_PRODUCER",
-                f"{path}/extensions/{_PRODUCER_KEY}",
-                "no required producer claim", copy.deepcopy(claim),
-                "strip the claim for a render claim"))
-
-    def check_items(items, path):
-        if not isinstance(items, list):
-            return
-        for i, item in enumerate(items):
-            check_node(item, f"{path}[{i}]")
-
-    definitions = data.get("definitions")
-    if isinstance(definitions, list):
-        for i, defn in enumerate(definitions):
-            check_node(defn, f"definitions[{i}]")
-            if isinstance(defn, dict):
-                body = defn.get("body")
-                if isinstance(body, dict):
-                    check_items(body.get("items"),
-                                f"definitions[{i}]/body/items")
-    film = data.get("film")
-    check_node(film, "film")
-    if isinstance(film, dict):
-        tracks = film.get("tracks")
-        if isinstance(tracks, list):
-            for i, track in enumerate(tracks):
-                check_node(track, f"film/tracks[{i}]")
-                if isinstance(track, dict):
-                    check_items(track.get("items"), f"film/tracks[{i}]/items")
-    return _sorted(diags)
+    return list(producers.required_diagnostics(data))
 
 
 def _fraction(wire):
