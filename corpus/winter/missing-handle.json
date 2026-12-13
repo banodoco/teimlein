@@ -433,14 +433,68 @@
               "id": "picture"
             },
             "range": {
-              "start": 0,
-              "duration": 720
+              "start": {
+                "num": "0",
+                "den": "1",
+                "unit": "frames"
+              },
+              "duration": {
+                "num": "720",
+                "den": "1",
+                "unit": "frames"
+              }
             },
             "value": {
-              "0": 1,
-              "48": "4/5",
-              "672": "4/5",
-              "720": 1
+              "keys": [
+                {
+                  "frame": {
+                    "num": "0",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "value": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "linear"
+                  }
+                },
+                {
+                  "frame": {
+                    "num": "48",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "value": {
+                    "num": "4",
+                    "den": "5",
+                    "unit": "linear"
+                  }
+                },
+                {
+                  "frame": {
+                    "num": "672",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "value": {
+                    "num": "4",
+                    "den": "5",
+                    "unit": "linear"
+                  }
+                },
+                {
+                  "frame": {
+                    "num": "720",
+                    "den": "1",
+                    "unit": "frames"
+                  },
+                  "value": {
+                    "num": "1",
+                    "den": "1",
+                    "unit": "linear"
+                  }
+                }
+              ]
             },
             "enabled": true
           },
@@ -453,10 +507,22 @@
               "id": "titles"
             },
             "range": {
-              "start": 0,
-              "duration": 720
+              "start": {
+                "num": "0",
+                "den": "1",
+                "unit": "frames"
+              },
+              "duration": {
+                "num": "720",
+                "den": "1",
+                "unit": "frames"
+              }
             },
-            "value": 1,
+            "value": {
+              "num": "1",
+              "den": "1",
+              "unit": "linear"
+            },
             "enabled": false
           }
         ],
@@ -479,59 +545,13 @@
     },
     "tracks": [
       {
-        "id": "titles",
+        "id": "background",
         "family": "picture",
         "items": [
           {
-            "item_id": "lead",
-            "kind": "gap",
-            "duration": {
-              "num": "48",
-              "den": "1",
-              "unit": "frames"
-            }
-          },
-          {
-            "item_id": "title",
+            "item_id": "landscape",
             "kind": "use",
-            "definition": "title-card",
-            "name": "Winter",
-            "in": {
-              "num": "0",
-              "den": "1",
-              "unit": "frames"
-            },
-            "duration": {
-              "num": "144",
-              "den": "1",
-              "unit": "frames"
-            },
-            "speed": {
-              "num": "1",
-              "den": "1",
-              "unit": "multiplier"
-            },
-            "extensions": {
-              "teimlein.compose": {
-                "opacity": {
-                  "0": 0,
-                  "24": 1,
-                  "120": 1,
-                  "144": 0
-                }
-              }
-            }
-          }
-        ]
-      },
-      {
-        "id": "foreground",
-        "family": "picture",
-        "items": [
-          {
-            "item_id": "snow",
-            "kind": "use",
-            "definition": "snowfall",
+            "definition": "winter-landscape",
             "in": {
               "num": "0",
               "den": "1",
@@ -546,63 +566,6 @@
               "num": "1",
               "den": "1",
               "unit": "multiplier"
-            },
-            "extensions": {
-              "teimlein.compose": {
-                "opacity": "1/2"
-              }
-            }
-          }
-        ]
-      },
-      {
-        "id": "reflection",
-        "family": "picture",
-        "items": [
-          {
-            "item_id": "lead",
-            "kind": "gap",
-            "duration": {
-              "num": "192",
-              "den": "1",
-              "unit": "frames"
-            }
-          },
-          {
-            "item_id": "glass",
-            "kind": "use",
-            "definition": "window-reflections",
-            "in": {
-              "num": "0",
-              "den": "1",
-              "unit": "frames"
-            },
-            "duration": {
-              "num": "384",
-              "den": "1",
-              "unit": "frames"
-            },
-            "speed": {
-              "num": "1",
-              "den": "1",
-              "unit": "multiplier"
-            },
-            "extensions": {
-              "teimlein.compose": {
-                "opacity": "1/4",
-                "transform": {
-                  "position": {
-                    "0": [
-                      4,
-                      0
-                    ],
-                    "288": [
-                      0,
-                      0
-                    ]
-                  }
-                }
-              }
             }
           }
         ]
@@ -674,13 +637,101 @@
         ]
       },
       {
-        "id": "background",
+        "id": "reflection",
         "family": "picture",
         "items": [
           {
-            "item_id": "landscape",
+            "item_id": "lead",
+            "kind": "gap",
+            "duration": {
+              "num": "192",
+              "den": "1",
+              "unit": "frames"
+            }
+          },
+          {
+            "item_id": "glass",
             "kind": "use",
-            "definition": "winter-landscape",
+            "definition": "window-reflections",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "384",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "extensions": {
+              "teimlein.compose": {
+                "opacity": {
+                  "num": "1",
+                  "den": "4",
+                  "unit": "linear"
+                },
+                "transform": {
+                  "position": {
+                    "keys": [
+                      {
+                        "frame": {
+                          "num": "0",
+                          "den": "1",
+                          "unit": "frames"
+                        },
+                        "value": [
+                          {
+                            "num": "4",
+                            "den": "1",
+                            "unit": "frames"
+                          },
+                          {
+                            "num": "0",
+                            "den": "1",
+                            "unit": "frames"
+                          }
+                        ]
+                      },
+                      {
+                        "frame": {
+                          "num": "288",
+                          "den": "1",
+                          "unit": "frames"
+                        },
+                        "value": [
+                          {
+                            "num": "0",
+                            "den": "1",
+                            "unit": "frames"
+                          },
+                          {
+                            "num": "0",
+                            "den": "1",
+                            "unit": "frames"
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "foreground",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "snow",
+            "kind": "use",
+            "definition": "snowfall",
             "in": {
               "num": "0",
               "den": "1",
@@ -695,6 +746,107 @@
               "num": "1",
               "den": "1",
               "unit": "multiplier"
+            },
+            "extensions": {
+              "teimlein.compose": {
+                "opacity": {
+                  "num": "1",
+                  "den": "2",
+                  "unit": "linear"
+                }
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "titles",
+        "family": "picture",
+        "items": [
+          {
+            "item_id": "lead",
+            "kind": "gap",
+            "duration": {
+              "num": "48",
+              "den": "1",
+              "unit": "frames"
+            }
+          },
+          {
+            "item_id": "title",
+            "kind": "use",
+            "definition": "title-card",
+            "name": "Winter",
+            "in": {
+              "num": "0",
+              "den": "1",
+              "unit": "frames"
+            },
+            "duration": {
+              "num": "144",
+              "den": "1",
+              "unit": "frames"
+            },
+            "speed": {
+              "num": "1",
+              "den": "1",
+              "unit": "multiplier"
+            },
+            "extensions": {
+              "teimlein.compose": {
+                "opacity": {
+                  "keys": [
+                    {
+                      "frame": {
+                        "num": "0",
+                        "den": "1",
+                        "unit": "frames"
+                      },
+                      "value": {
+                        "num": "0",
+                        "den": "1",
+                        "unit": "linear"
+                      }
+                    },
+                    {
+                      "frame": {
+                        "num": "24",
+                        "den": "1",
+                        "unit": "frames"
+                      },
+                      "value": {
+                        "num": "1",
+                        "den": "1",
+                        "unit": "linear"
+                      }
+                    },
+                    {
+                      "frame": {
+                        "num": "120",
+                        "den": "1",
+                        "unit": "frames"
+                      },
+                      "value": {
+                        "num": "1",
+                        "den": "1",
+                        "unit": "linear"
+                      }
+                    },
+                    {
+                      "frame": {
+                        "num": "144",
+                        "den": "1",
+                        "unit": "frames"
+                      },
+                      "value": {
+                        "num": "0",
+                        "den": "1",
+                        "unit": "linear"
+                      }
+                    }
+                  ]
+                }
+              }
             }
           }
         ]

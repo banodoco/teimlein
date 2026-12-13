@@ -23,10 +23,17 @@ which the profile reader preserves untouched.  Other extension keys
 are inert and preserved.  Inside this namespace every field is
 catalogued: an unknown or malformed field is ``INVALID_SCHEMA``.
 
-- **Layer order.**  Picture tracks stack in reverse film order: the
-  first track in ``film.tracks`` is the topmost layer and the last
-  picture track is the bottom.  Plans list layers bottom to top.
-  Audio tracks mix independently of picture order.
+- **Wire rationals.**  Every number inside the envelope is a Section
+  3.1 wire rational.  Time and length (effect ranges, curve frame
+  keys, handles, positions) carry unit ``frames``; opacity and effect
+  values carry unit ``linear``.  A curve is
+  ``{"keys": [{"frame": ..., "value": ...}]}`` keyed in whole local
+  frames; a vector value is a two-component list.
+- **Layer order.**  Picture tracks stack in film order: the first
+  track in ``film.tracks`` is the bottom layer and every later track
+  draws above the ones before it, as in the Section 5.1 OTIO Stack.
+  Plans list layers bottom to top.  Audio tracks mix independently of
+  picture order.
 - **Overlap.**  A track stays sequential (Section 6.3), so overlapping
   layers are separate tracks.  A gap inside a nested body is a
   transparent hole in that layer only: lower layers show through and
@@ -37,29 +44,46 @@ catalogued: an unknown or malformed field is ``INVALID_SCHEMA``.
   Curves on a placement are keyed in its local time in whole frames.
 - **Curves.**  Linear interpolation between neighbouring keys, exact
   rationals, hold the first key before and the last key after.
-- **Opacity and transform.**  ``opacity`` is a scalar or curve and
-  defaults to 1; ``transform.position`` is a two-component vector or
-  curve in frame units and defaults to ``[0, 0]``.  Evaluation reports
-  them; it does not draw pixels.
+- **Opacity and transform.**  ``opacity`` is a wire rational or curve
+  in ``[0, 1]`` and defaults to 1; ``transform.position`` is a
+  two-component vector or curve in frame units and defaults to
+  ``[0, 0]``.  Evaluation reports them; it does not draw pixels.
+- **Effective status.**  Only ``output`` contributors render (Section
+  6.5).  A ``draft`` or ``guide`` use or body clip is never a layer
+  and never contributes to a dissolve; a resolved draft or guide
+  placement is reported with that status, not as unresolved.
 - **Scoped effects.**  A film-level effect has a target: one track,
-  one placement path, or the whole composition.  Its curve is keyed
-  in film time from the effect start, so it continues across cuts.
-  ``color-grade`` is the one admitted kind; any other kind, disabled
-  or not, is ``UNSUPPORTED_EFFECT``.  Disabled effects are preserved
-  and never listed.
-- **Transitions.**  A ``dissolve`` joins two adjacent placements on one
-  track.  ``handles.from`` and ``handles.to`` are the source media the
-  outgoing and incoming sides offer beyond their own placement, in
-  film frames; the region is ``[cut - handles.to, cut + handles.from)``.
-  Both inputs contribute
+  one placement path, or the whole composition, whose family must be
+  the effect's family.  Its curve is keyed in film time from the
+  effect start, so it continues across cuts; its range lies inside
+  the film.  ``color-grade`` is the one admitted kind; any other
+  kind, disabled or not, is ``UNSUPPORTED_EFFECT``.  Disabled effects
+  are preserved and never listed.
+- **Unknown profile effects.**  A Section 9.1 effect of any kind other
+  than ``gain`` on a use or body clip, enabled or not, is
+  ``UNSUPPORTED_EFFECT`` at the capability stage; nothing is
+  evaluated.
+- **Transitions.**  A ``dissolve`` joins two adjacent placements on
+  one picture track.  ``handles.from`` and ``handles.to`` are the
+  source media the outgoing and incoming sides offer beyond their own
+  placement, in whole film frames; the region is
+  ``[cut - handles.to, cut + handles.from)``.  Both inputs contribute
   in the region with linear weights and the ordinary layers of that
-  track yield to them.  A missing handle is ``INVALID_SCHEMA``; a
+  track yield to them.  Two transitions on one track with overlapping
+  regions, one cut twice included, are ``INVALID_SCHEMA``.  A missing
+  or fractional handle is ``INVALID_SCHEMA`` / ``INVALID_TIME``; a
   handle that runs past the body or member is
   ``RANGE_EXCEEDS_MEMBER``; an unknown transition kind is
-  ``UNSUPPORTED_EFFECT``; a transition naming no placement is
-  ``MISSING_MEDIA``.
+  ``UNSUPPORTED_EFFECT``; a transition naming no picture placement is
+  ``UNRESOLVED`` at the resolution stage.
+- **Envelopes elsewhere.**  A ``teimlein.compose`` envelope on a
+  track, a track gap or a body clip has no catalogued fields: any
+  field in it is ``INVALID_SCHEMA``.
+- **Requested frames.**  A frame outside ``[0, film duration)`` is
+  ``INVALID_TIME``, never an empty plan.
 - **Nesting.**  One definition level (Section 6.4).  A use inside a
-  body is reported as ``NESTING_TOO_DEEP`` before any evaluation.
+  body is reported as ``NESTING_TOO_DEEP`` and a reference cycle as
+  ``REFERENCE_CYCLE`` before any evaluation.
 """
 
 from __future__ import annotations
@@ -79,47 +103,47 @@ __all__ = ["NAMESPACE", "compose", "main"]
 NAMESPACE = "teimlein.compose"
 _EFFECT_KINDS = ("color-grade",)
 _TRANSITION_KINDS = ("dissolve",)
+_PROFILE_EFFECT_KINDS = ("gain",)
 _SCOPES = ("track", "placement", "composition")
-_KEY = re.compile(r"0|[1-9][0-9]*")
 _INT_STRING = re.compile(r"-?(0|[1-9][0-9]*)")
+_DEN_STRING = re.compile(r"[1-9][0-9]*")
+_ZERO = {"num": "0", "den": "1", "unit": "frames"}
 
 
 class ComposeError(InspectionError):
     """A composition refusal carrying one Section 11 diagnostic."""
 
 
-def _fail(stage, code, path, expected, actual, remedy):
+def _fail(stage, code, path, expected, actual, remedy, paths=None):
     raise ComposeError(_diagnostic(stage, code, path, expected, actual,
-                                   remedy))
+                                   remedy, paths))
 
 
-def _check(condition, stage, code, path, expected, actual, remedy):
+def _check(condition, stage, code, path, expected, actual, remedy,
+           paths=None):
     if not condition:
-        _fail(stage, code, path, expected, actual, remedy)
+        _fail(stage, code, path, expected, actual, remedy, paths)
 
 
-def _number(value, path):
-    """Exact rational from a JSON integer or ``n`` / ``n/d`` string."""
-    if type(value) is int:
-        return Fraction(value)
-    if isinstance(value, str) and re.fullmatch(r"-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?", value):
-        return Fraction(value)
-    _fail("structure", "INVALID_SCHEMA", path,
-          "an integer or rational string", value,
-          "write an exact integer or n/d value")
-
-
-def _wire(value, path):
-    """Section 3.1 wire rational in whole frames."""
+def _wire(value, path, unit):
+    """Section 3.1 wire rational in ``unit``, as an exact rational."""
     ok = (isinstance(value, dict) and set(value) == {"num", "den", "unit"}
-          and value["unit"] == "frames")
-    if ok:
-        num, den = value["num"], value["den"]
-        ok = (isinstance(num, str) and _INT_STRING.fullmatch(num)
-              and isinstance(den, str) and re.fullmatch(r"[1-9][0-9]*", den))
+          and isinstance(value["num"], str)
+          and _INT_STRING.fullmatch(value["num"])
+          and isinstance(value["den"], str)
+          and _DEN_STRING.fullmatch(value["den"]))
     _check(ok, "structure", "INVALID_SCHEMA", path,
-           "a wire rational in frames", value, "supply {num, den, unit: frames}")
-    return _number(f"{value['num']}/{value['den']}", path)
+           "a wire rational", value, "supply {num, den, unit}")
+    _check(value["unit"] == unit, "structure", "INVALID_SCHEMA",
+           f"{path}/unit", f"unit {unit}", value["unit"],
+           f"write the value in {unit}")
+    return Fraction(int(value["num"]), int(value["den"]))
+
+
+def _wire_of(value, unit):
+    """Diagnostic form of an exact rational (Section 11.1)."""
+    return {"num": str(value.numerator), "den": str(value.denominator),
+            "unit": unit}
 
 
 def _fields(obj, path, required, optional=()):
@@ -133,35 +157,53 @@ def _fields(obj, path, required, optional=()):
            sorted(keys), "keep exactly the catalogued fields")
 
 
-def _curve_keys(value, path):
-    """A curve object: whole-frame local keys, uniform scalar or vector values."""
-    _check(isinstance(value, dict) and value, "structure", "INVALID_SCHEMA",
-           path, "an object with frame keys", value,
-           "supply at least one keyframe keyed by local frame")
-    shape = None
-    keys = []
-    for key, item in value.items():
-        kpath = f"{path}/{key}"
-        _check(isinstance(key, str) and _KEY.fullmatch(key), "structure",
-               "INVALID_SCHEMA", kpath, "a nonnegative whole-frame key", key,
-               "key each frame with a nonnegative integer")
-        if isinstance(item, list):
-            _check(len(item) == 2, "structure", "INVALID_SCHEMA", kpath,
-                   "a two-component vector", item, "supply [x, y]")
-            item = tuple(_number(c, f"{kpath}[{i}]") for i, c in enumerate(item))
-        else:
-            item = _number(item, kpath)
-        _check(shape in (None, type(item)), "structure", "INVALID_SCHEMA",
-               path, "one value shape throughout the curve", key,
-               "use all scalars or all two-component vectors")
-        shape = type(item)
-        keys.append((int(key), item))
-    keys.sort()
-    times = [t for t, _v in keys]
-    _check(len(set(times)) == len(times), "structure", "INVALID_SCHEMA",
-           path, "distinct frame keys", sorted(times),
-           "keep one value per frame key")
-    return tuple(keys)
+def _components(value, path, unit, vector):
+    """One wire rational, or a two-component vector of them."""
+    if not vector:
+        return _wire(value, path, unit)
+    _check(isinstance(value, list) and len(value) == 2, "structure",
+           "INVALID_SCHEMA", path, "a two-component vector", value,
+           "supply [x, y]")
+    return tuple(_wire(c, f"{path}[{i}]", unit)
+                 for i, c in enumerate(value))
+
+
+def _bounded(value, path, unit, vector, bounds):
+    item = _components(value, path, unit, vector)
+    if bounds is not None:
+        _check(bounds[0] <= item <= bounds[1], "structure", "INVALID_SCHEMA",
+               path, f"a value in [{bounds[0]}, {bounds[1]}]", value,
+               "keep the value within its range")
+    return item
+
+
+def _anim(value, path, unit, vector=False, bounds=None):
+    """A wire constant or curve as :class:`_Anim` keys."""
+    if isinstance(value, dict) and "keys" in value:
+        _fields(value, path, ("keys",))
+        _check(isinstance(value["keys"], list) and value["keys"],
+               "structure", "INVALID_SCHEMA", f"{path}/keys",
+               "at least one keyframe", value["keys"],
+               "supply at least one keyframe")
+        keys = []
+        for i, key in enumerate(value["keys"]):
+            kpath = f"{path}/keys[{i}]"
+            _fields(key, kpath, ("frame", "value"))
+            frame = _wire(key["frame"], f"{kpath}/frame", "frames")
+            _check(frame.denominator == 1 and frame >= 0, "structure",
+                   "INVALID_SCHEMA", f"{kpath}/frame",
+                   "a nonnegative whole-frame key", key["frame"],
+                   "key each frame with a whole number of frames")
+            keys.append((frame, _bounded(key["value"], f"{kpath}/value",
+                                         unit, vector, bounds)))
+        keys.sort()
+        _check(len({frame for frame, _v in keys}) == len(keys), "structure",
+               "INVALID_SCHEMA", path, "distinct frame keys",
+               [str(frame) for frame, _v in keys],
+               "keep one value per frame key")
+        return _Anim(tuple(keys), vector)
+    return _Anim(((Fraction(0), _bounded(value, path, unit, vector, bounds)),),
+                 vector)
 
 
 def _sample(keys, t):
@@ -184,18 +226,9 @@ def _sample(keys, t):
 class _Anim:
     """A constant or curve value evaluated at an exact local time."""
 
-    def __init__(self, value, path):
-        if isinstance(value, dict):
-            self.keys = _curve_keys(value, path)
-        else:
-            if isinstance(value, list):
-                _check(len(value) == 2, "structure", "INVALID_SCHEMA", path,
-                       "a two-component vector", value, "supply [x, y]")
-                value = tuple(_number(c, f"{path}[{i}]") for i, c in enumerate(value))
-            else:
-                value = _number(value, path)
-            self.keys = ((0, value),)
-        self.vector = isinstance(self.keys[0][1], tuple)
+    def __init__(self, keys, vector):
+        self.keys = keys
+        self.vector = vector
 
     def at(self, t):
         value = _sample(self.keys, t)
@@ -204,9 +237,10 @@ class _Anim:
         return str(value)
 
 
-
-
-_DEFAULT_STYLE = {"opacity": _Anim(1, "opacity"), "position": _Anim([0, 0], "position")}
+_DEFAULT_STYLE = {
+    "opacity": _anim({"num": "1", "den": "1", "unit": "linear"},
+                     "opacity", "linear", bounds=(0, 1)),
+    "position": _anim([_ZERO, _ZERO], "position", "frames", vector=True)}
 
 
 class _Composer:
@@ -233,6 +267,22 @@ class _Composer:
         base = f"film/extensions/{NAMESPACE}"
         self.effects = tuple(self._effect(e, i, f"{base}/effects[{i}]")
                              for i, e in enumerate(self.spec.get("effects", [])))
+        self.item_style = {}
+        for placement in self.ctx.index.placements:
+            style = self._style(placement)
+            if style is not None:
+                self.item_style[placement.path] = style
+        owners = self._owners()
+        for item, path in owners:
+            ext = item.get("extensions")
+            # Use envelopes are catalogued by _style; the rest carry no fields.
+            if item["kind"] != "use" and isinstance(ext, dict) and NAMESPACE in ext:
+                _fields(ext[NAMESPACE], f"{path}/extensions/{NAMESPACE}", ())
+        for ti, track in enumerate(self.ctx.raw["film"]["tracks"]):
+            ext = track.get("extensions")
+            if isinstance(ext, dict) and NAMESPACE in ext:
+                _fields(ext[NAMESPACE],
+                        f"film/tracks[{ti}]/extensions/{NAMESPACE}", ())
         self.transitions = tuple(self._transition(t, i, f"{base}/transitions[{i}]")
                                  for i, t in enumerate(self.spec.get("transitions", [])))
         for label, records in (("effect", self.effects), ("transition", self.transitions)):
@@ -242,11 +292,38 @@ class _Composer:
                        record["path"], "a unique id within the film", record["id"],
                        "rename or remove the duplicate")
                 seen[record["id"]] = True
-        self.item_style = {}
-        for placement in self.ctx.index.placements:
-            style = self._style(placement)
-            if style is not None:
-                self.item_style[placement.path] = style
+        for later_i, later in enumerate(self.transitions):
+            for earlier in self.transitions[:later_i]:
+                if earlier["track_index"] == later["track_index"] \
+                        and later["region"][0] < earlier["region"][1] \
+                        and earlier["region"][0] < later["region"][1]:
+                    _fail("structure", "INVALID_SCHEMA", later["path"],
+                          "non-overlapping transitions on one track",
+                          {"track": later["track_id"],
+                           "transitions": [earlier["id"], later["id"]],
+                           "regions": [[earlier["region"][0], earlier["region"][1]],
+                                       [later["region"][0], later["region"][1]]]},
+                          "shorten the handles or keep one transition per cut",
+                          paths=[earlier["path"], later["path"]])
+        for item, path in owners:
+            for k, effect in enumerate(item.get("effects", ())):
+                _check(effect["kind"] in _PROFILE_EFFECT_KINDS, "capability",
+                       "UNSUPPORTED_EFFECT", f"{path}/effects[{k}]/kind",
+                       "one of " + ", ".join(_PROFILE_EFFECT_KINDS),
+                       effect["kind"],
+                       "remove the effect or use a conforming renderer claim without it")
+        for record in self.transitions:
+            self._handle_media(record)
+
+    def _owners(self):
+        """``(item, path)`` for every track item and body clip in document order."""
+        owners = [(item, f"film/tracks[{ti}]/items[{ij}]")
+                  for ti, track in enumerate(self.ctx.raw["film"]["tracks"])
+                  for ij, item in enumerate(track["items"])]
+        return owners + [
+            (item, f"definitions[{di}]/body/items[{ij}]")
+            for di, defn in enumerate(self.ctx.raw["definitions"])
+            for ij, item in enumerate(defn["body"]["items"])]
 
     def _style(self, placement):
         ext = placement.use.extensions
@@ -255,19 +332,15 @@ class _Composer:
         path = f"film/tracks[{placement.track_index}]/items[{placement.item_index}]/extensions/{NAMESPACE}"
         spec = ext[NAMESPACE]
         _fields(spec, path, (), ("opacity", "transform"))
-        style = {"opacity": _Anim(1, path),
-                 "position": _Anim([0, 0], path)}
+        style = dict(_DEFAULT_STYLE)
         if "opacity" in spec:
-            style["opacity"] = _Anim(spec["opacity"], f"{path}/opacity")
-            _check(not style["opacity"].vector, "structure", "INVALID_SCHEMA",
-                   f"{path}/opacity", "a scalar opacity", spec["opacity"],
-                   "supply a scalar or scalar curve")
+            style["opacity"] = _anim(spec["opacity"], f"{path}/opacity", "linear",
+                                     bounds=(0, 1))
         if "transform" in spec:
             _fields(spec["transform"], f"{path}/transform", ("position",))
-            style["position"] = _Anim(spec["transform"]["position"], f"{path}/transform/position")
-            _check(style["position"].vector, "structure", "INVALID_SCHEMA",
-                   f"{path}/transform/position", "a two-component position",
-                   spec["transform"]["position"], "supply [x, y] or a vector curve")
+            style["position"] = _anim(spec["transform"]["position"],
+                                      f"{path}/transform/position", "frames",
+                                      vector=True)
         return style
 
     def _effect(self, obj, i, path):
@@ -277,38 +350,46 @@ class _Composer:
         _check(target["scope"] in _SCOPES, "structure", "INVALID_SCHEMA",
                f"{path}/target/scope", "track, placement or composition",
                target["scope"], "name a catalogued target scope")
+        family = obj["family"]
+        _check(family in ("picture", "audio"), "structure", "INVALID_SCHEMA",
+               f"{path}/family", "picture or audio", family, "name a family")
         if target["scope"] == "track":
-            _check(any(t.id == target["id"] for t in self.ctx.document.film.tracks),
-                   "structure", "INVALID_SCHEMA", f"{path}/target/id",
-                   "an existing track id", target["id"], "target an existing track")
+            track = next((t for t in self.ctx.document.film.tracks
+                          if t.id == target["id"]), None)
+            _check(track is not None, "structure", "INVALID_SCHEMA",
+                   f"{path}/target/id", "an existing track id", target["id"],
+                   "target an existing track")
+            _check(track.family == family, "structure", "INVALID_SCHEMA",
+                   f"{path}/target/id", f"a {family} track", target["id"],
+                   "target a track of the effect's family")
         elif target["scope"] == "placement":
-            _check(isinstance(target["id"], str)
-                   and self.ctx.index.placement(target["id"]) is not None,
-                   "structure", "INVALID_SCHEMA", f"{path}/target/id",
-                   "an existing placement path", target["id"], "target an existing placement")
+            placement = (self.ctx.index.placement(target["id"])
+                         if isinstance(target["id"], str) else None)
+            _check(placement is not None, "structure", "INVALID_SCHEMA",
+                   f"{path}/target/id", "an existing placement path", target["id"],
+                   "target an existing placement")
+            _check(placement.track_family == family, "structure", "INVALID_SCHEMA",
+                   f"{path}/target/id", f"a {family} placement", target["id"],
+                   "target a placement of the effect's family")
         else:
             _check(target["id"] is None, "structure", "INVALID_SCHEMA",
                    f"{path}/target/id", "null for the whole composition", target["id"],
                    "set id to null for scope composition")
-        family = obj["family"]
-        _check(family in ("picture", "audio"), "structure", "INVALID_SCHEMA",
-               f"{path}/family", "picture or audio", family, "name a family")
         _check(type(obj["enabled"]) is bool, "structure", "INVALID_SCHEMA",
                f"{path}/enabled", "a boolean", obj["enabled"], "supply true or false")
         span = obj["range"]
         _fields(span, f"{path}/range", ("start", "duration"))
-        start = _number(span["start"], f"{path}/range/start")
-        duration = _number(span["duration"], f"{path}/range/duration")
+        start = _wire(span["start"], f"{path}/range/start", "frames")
+        duration = _wire(span["duration"], f"{path}/range/duration", "frames")
         _check(0 <= start <= self.frame_count and duration > 0
                and start + duration <= self.frame_count, "time", "INVALID_TIME",
-               f"{path}/range", "a range inside the film", [str(start), str(duration)],
+               f"{path}/range", "a range inside the film",
+               [_wire_of(start, "frames"), _wire_of(duration, "frames")],
                "keep the effect range within [0, film duration)")
         _check(obj["kind"] in _EFFECT_KINDS, "capability", "UNSUPPORTED_EFFECT",
                f"{path}/kind", "one of " + ", ".join(_EFFECT_KINDS), obj["kind"],
                "remove the effect or use an admitted kind")
-        value = _Anim(obj["value"], f"{path}/value")
-        _check(not value.vector, "structure", "INVALID_SCHEMA", f"{path}/value",
-               "a scalar or scalar curve", obj["value"], "supply a scalar value curve")
+        value = _anim(obj["value"], f"{path}/value", "linear")
         return {"id": obj["id"], "kind": obj["kind"], "family": family,
                 "scope": target["scope"], "target": target["id"],
                 "start": start, "end": start + duration, "value": value,
@@ -320,20 +401,22 @@ class _Composer:
             _check(isinstance(obj[side], str)
                    and self.ctx.index.placement(obj[side]) is not None
                    and self.ctx.index.placement(obj[side]).track_family == "picture",
-                   "resolution", "MISSING_MEDIA", f"{path}/{side}",
+                   "resolution", "UNRESOLVED", f"{path}/{side}",
                    "an existing picture placement path", obj[side],
                    "retarget to an existing picture placement")
         _fields(obj["handles"], f"{path}/handles", ("from", "to"))
+        handles = {side: _wire(obj["handles"][side], f"{path}/handles/{side}", "frames")
+                   for side in ("from", "to")}
+        for side, handle in handles.items():
+            _check(handle.denominator == 1 and handle > 0, "time", "INVALID_TIME",
+                   f"{path}/handles/{side}", "a positive whole number of frames",
+                   _wire_of(handle, "frames"),
+                   "declare a positive whole-frame handle for each input")
         _check(obj["kind"] in _TRANSITION_KINDS, "capability", "UNSUPPORTED_EFFECT",
                f"{path}/kind", "one of " + ", ".join(_TRANSITION_KINDS), obj["kind"],
                "remove the transition or use an admitted kind")
         out = self.ctx.index.placement(obj["from"])
         into = self.ctx.index.placement(obj["to"])
-        handles = {side: _wire(obj["handles"][side], f"{path}/handles/{side}")
-                   for side in ("from", "to")}
-        _check(handles["from"] > 0 and handles["to"] > 0, "time", "INVALID_TIME",
-               f"{path}/handles", "positive handles", [str(h) for h in handles.values()],
-               "declare a positive handle for each input")
         source = self.ctx.layouts()[out.track_index][out.item_index]
         target = self.ctx.layouts()[into.track_index][into.item_index]
         _check(out.track_index == into.track_index
@@ -342,18 +425,27 @@ class _Composer:
                [obj["from"], obj["to"]],
                "join the outgoing placement to the one that follows it")
         cut = boundary(source.parent.end)
-        region = (cut - boundary(handles["to"]), cut + boundary(handles["from"]))
-        # Explicit handles are source media: each side must reach them.
-        for frame in range(*region):
-            for placement, laid in ((out, source), (into, target)):
-                local, index, clip = self._map(placement, laid, frame)
-                _check(index is not None, "resolution", "RANGE_EXCEEDS_MEMBER",
-                       f"{path}/handles", "source media under the whole handle region",
-                       {"frame": frame, "side": "from" if laid is source else "to",
-                        "local": str(local), "clip": clip},
-                       "shorten the handle or extend the source")
+        region = (cut - int(handles["to"]), cut + int(handles["from"]))
         return {"id": obj["id"], "kind": obj["kind"], "from": obj["from"],
-                "to": obj["to"], "cut": cut, "region": region, "path": path}
+                "to": obj["to"], "cut": cut, "region": region, "path": path,
+                "track_index": out.track_index, "track_id": out.track_id}
+
+    def _handle_media(self, record):
+        """Explicit handles are source media: each side must reach them."""
+        layouts = self.ctx.layouts()
+        for placement in (self.ctx.index.placement(record["from"]),
+                          self.ctx.index.placement(record["to"])):
+            laid = layouts[placement.track_index][placement.item_index]
+            side = "from" if placement.path == record["from"] else "to"
+            for frame in range(*record["region"]):
+                local, index, clip = self._map(placement, laid, Fraction(frame),
+                                               output_only=False)
+                _check(index is not None, "resolution", "RANGE_EXCEEDS_MEMBER",
+                       f"{record['path']}/handles",
+                       "source media under the whole handle region",
+                       {"frame": frame, "side": side, "local": str(local),
+                        "clip": clip},
+                       "shorten the handle or extend the source")
 
     # -- time -----------------------------------------------------------
 
@@ -368,12 +460,14 @@ class _Composer:
             self._bodies[key] = (self.ctx.clock.body(defn["body"], placement.track_family), extent)
         return self._bodies[key]
 
-    def _map(self, placement, laid, position):
+    def _map(self, placement, laid, position, output_only=True):
         """``(local time, source index or None, clip id or None)`` at a native position."""
         local = laid.map_position(position)
         clips, extent = self._body(placement)
         for clip in clips:
             if clip.kind == "clip" and clip.parent.start <= local < clip.parent.end:
+                if output_only and clip.status != "output":
+                    break
                 source = clip.map_position(local)
                 index = boundary(source) if source < extent else None
                 return local, index, clip.item_id
@@ -411,7 +505,8 @@ class _Composer:
         transitions = [t for t in self.transitions if t["region"][0] <= frame < t["region"][1]]
         picture = [ti for ti, t in enumerate(self.ctx.document.film.tracks)
                    if t.family == "picture"]
-        for ti in reversed(picture):
+        # Film order: later picture tracks draw above earlier ones.
+        for ti in picture:
             yielded = False
             for tr in transitions:
                 into = self.ctx.index.placement(tr["to"])
@@ -423,7 +518,8 @@ class _Composer:
                 for side, weight in (("from", 1 - mix), ("to", mix)):
                     placement = self.ctx.index.placement(tr[side])
                     laid = self.ctx.layouts()[ti][placement.item_index]
-                    layers.append(self._entry(placement, laid, position, weight))
+                    if laid.status == "output":
+                        layers.append(self._entry(placement, laid, position, weight))
             if yielded:
                 continue
             for laid in self.ctx.layouts()[ti]:
@@ -465,6 +561,10 @@ class _Composer:
         return [e["placement"] for e in entries if e["track_id"] == effect["target"]]
 
     def plan(self, frames):
+        for frame in frames:
+            _check(0 <= frame < self.frame_count, "time", "INVALID_TIME",
+                   "frames", f"a film frame in [0, {self.frame_count})",
+                   {"frame": frame}, "request frames inside the film")
         picture = [t for t in self.ctx.document.film.tracks if t.family == "picture"]
         placements = []
         for placement in self.ctx.index.placements:
@@ -477,19 +577,21 @@ class _Composer:
                      "family": placement.track_family,
                      "first_frame": boundary(laid.parent.start * to_frames),
                      "last_frame": boundary(laid.parent.end * to_frames) - 1}
-            if who.status == "resolved" and laid.status == "output":
+            if who.status != "resolved":
+                entry.update(status="unresolved", code=who.code)
+            elif laid.status != "output":
+                entry.update(status=laid.status)
+            else:
                 first = self._map(placement, laid, Fraction(entry["first_frame"]) / to_frames)
                 last = self._map(placement, laid, Fraction(entry["last_frame"]) / to_frames)
                 entry.update(status="output", local_at_first=str(first[0]),
                              local_at_last=str(last[0]),
                              source_at_first=first[1], source_at_last=last[1])
-            else:
-                entry.update(status="unresolved", code=who.code or "UNRESOLVED")
             placements.append(entry)
         return {
             "film_id": self.film_id, "frame_count": self.frame_count,
             "layer_order": [{"stack": n, "track_id": t.id}
-                            for n, t in enumerate(reversed(picture))],
+                            for n, t in enumerate(picture)],
             "audio_tracks": [t.id for t in self.ctx.document.film.tracks if t.family == "audio"],
             "placements": placements,
             "effects": [{"id": e["id"], "kind": e["kind"], "family": e["family"],
@@ -511,6 +613,7 @@ def compose(source, frames=()):
     plan.  A document fault raises :class:`ComposeError` with one
     Section 11 diagnostic and evaluates nothing.
     """
+    frames = tuple(frames)
     for frame in frames:
         _check(type(frame) is int, "structure", "INVALID_SCHEMA", "frames",
                "whole film frames", frame, "request integer film frames")

@@ -6,8 +6,9 @@ and 8 and the compose module's documented decisions; nothing here calls
 
 Winter (``corpus/winter/winter.json``), 24 fps, 720 film frames:
 
-- picture tracks stack bottom to top ``background``, ``picture``,
-  ``reflection``, ``foreground``, ``titles`` (film order reversed);
+- picture tracks stack in film order and later tracks draw above
+  earlier ones: bottom to top ``background``, ``picture``, ``reflection``,
+  ``foreground``, ``titles``; ``music`` is an audio track;
 - ``picture``: ``arrival`` [0,192) source = frame; ``interior``
   [192,480) enters the ``cafe`` body at local 24; ``departure``
   [480,720) source = frame - 480;
@@ -40,8 +41,21 @@ NESTED = ROOT / "corpus" / "winter" / "unsupported-nesting.json"
 HANDLE = ROOT / "corpus" / "winter" / "missing-handle.json"
 NS = "teimlein.compose"
 
-FRAMES = (0, 47, 48, 60, 72, 167, 168, 180, 191, 192, 215, 216, 263, 264, 287,
-          288, 336, 479, 480, 719)
+FRAMES = (0, 47, 48, 60, 72, 100, 167, 168, 180, 191, 192, 215, 216, 263, 264,
+          287, 288, 336, 479, 480, 719)
+
+
+def wire(num, den="1", unit="frames"):
+    """A Section 3.1 wire rational."""
+    return {"num": str(num), "den": str(den), "unit": unit}
+
+
+def linear(num, den="1"):
+    return wire(num, den, "linear")
+
+
+def mult(num, den="1"):
+    return wire(num, den, "multiplier")
 
 
 @pytest.fixture(scope="module")
@@ -67,7 +81,10 @@ def audio(plan, frame):
 
 # -- layer order and first/last frames ---------------------------------
 
-def test_layer_order_is_film_track_order_reversed(plan):
+def test_layer_order_is_film_track_order(plan):
+    # Orchestrator ruling: later picture tracks draw above earlier ones.
+    assert [track["id"] for track in load_raw(WINTER)["film"]["tracks"]] == [
+        "background", "picture", "reflection", "foreground", "titles", "music"]
     assert [entry["track_id"] for entry in plan["layer_order"]] == [
         "background", "picture", "reflection", "foreground", "titles"]
     assert [entry["stack"] for entry in plan["layer_order"]] == [0, 1, 2, 3, 4]
@@ -282,8 +299,10 @@ def test_unknown_required_kind_is_unsupported_effect(field, kind):
 
 @pytest.mark.parametrize("mutate, path", [
     (lambda spec: spec.update({"blur": 1}), f"film/tracks[2]/items[1]/extensions/{NS}"),
-    (lambda spec: spec.update({"opacity": {"0": 1, "12": [0, 0]}}),
-     f"film/tracks[2]/items[1]/extensions/{NS}/opacity"),
+    (lambda spec: spec.update({"opacity": {"keys": [
+        {"frame": wire(0), "value": linear(1)},
+        {"frame": wire(12), "value": [wire(0), wire(0)]}]}}),
+     f"film/tracks[2]/items[1]/extensions/{NS}/opacity/keys[1]/value"),
     (lambda spec: spec.update({"transform": {"scale": 2}}),
      f"film/tracks[2]/items[1]/extensions/{NS}/transform"),
 ])
@@ -309,7 +328,281 @@ def test_effect_target_must_name_something_real():
     with pytest.raises(ComposeError) as info:
         compose(_edited(retarget))
     assert (info.value.diagnostic["stage"], info.value.diagnostic["code"]) == (
-        "resolution", "MISSING_MEDIA")
+        "resolution", "UNRESOLVED")
+
+
+# -- reference cycle -------------------------------------------------------
+
+def test_reference_cycle_is_diagnosed_before_evaluation():
+    raw = load_raw(NESTED)
+    # ``street``'s body uses ``cafe`` and ``cafe``'s body already uses ``street``.
+    raw["definitions"][3]["body"]["items"].append({
+        "item_id": "back", "kind": "use", "definition": "cafe",
+        "in": wire(0), "duration": wire(1), "speed": mult(1)})
+    with pytest.raises(ComposeError) as info:
+        compose(raw, (0,))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        "references", "REFERENCE_CYCLE", "definitions[4]/body/items[2]")
+    assert diag["paths"] == ["definitions[3]/body/items[1]",
+                             "definitions[4]/body/items[2]"]
+    assert diag["actual"] == ["street", "cafe", "street"]
+
+
+# -- effective status inside a dissolve --------------------------------------
+
+def picture_layers(plan, frame):
+    """``(placement, weight or None, source index)`` on the ``picture`` track."""
+    return [(layer["placement"], layer.get("weight"), layer.get("source_index"))
+            for layer in plan["frames"][str(frame)]["layers"]
+            if layer["track_id"] == "picture"]
+
+
+def _item_status(item, value):
+    def change(raw):
+        raw["film"]["tracks"][1]["items"][item]["status"] = value
+    return change
+
+
+def test_guide_or_draft_input_does_not_contribute_to_a_dissolve():
+    # Outgoing side is a guide: only the incoming side dissolves over
+    # [168,216), weight (frame - 168)/48, and arrival is never a layer.
+    out = compose(_edited(_item_status(0, "guide")), (167, 168, 191, 192, 215, 216))
+    assert [picture_layers(out, frame) for frame in (167, 168, 191, 192, 215, 216)] == [
+        [], [("W/picture/interior", "0", 48)],
+        [("W/picture/interior", "23/48", 94)],
+        [("W/picture/interior", "1/2", 96)],
+        [("W/picture/interior", "47/48", 142)],
+        [("W/picture/interior", None, 144)]]
+    assert layers(out, 192) == [
+        ("background", "W/background/landscape"),
+        ("picture", "W/picture/interior"),
+        ("reflection", "W/reflection/glass"),
+        ("foreground", "W/foreground/snow")]
+    arrival = next(row for row in out["placements"]
+                   if row["placement"] == "W/picture/arrival")
+    # A resolved guide is reported as a guide, never as unresolved.
+    assert arrival["status"] == "guide" and "code" not in arrival
+    # Incoming side is a draft: the outgoing side dissolves out to nothing.
+    out = compose(_edited(_item_status(1, "draft")), (191, 192, 215, 216))
+    assert [picture_layers(out, frame) for frame in (191, 192, 215, 216)] == [
+        [("W/picture/arrival", "25/48", 191)],
+        [("W/picture/arrival", "1/2", 192)],
+        [("W/picture/arrival", "1/48", 215)], []]
+    interior = next(row for row in out["placements"]
+                    if row["placement"] == "W/picture/interior")
+    assert interior["status"] == "draft" and "code" not in interior
+    assert {row["status"] for row in out["placements"]} == {"output", "draft"}
+
+
+def test_draft_body_clip_inside_the_handle_region_is_a_hole():
+    def change(raw):
+        raw["definitions"][4]["body"]["items"][0]["status"] = "draft"
+    out = compose(_edited(change), (191, 215, 216, 288))
+    # ``inside`` is draft wherever it would show, so interior is a hole in
+    # the region while arrival still dissolves out; ``warm`` from body 120 is not.
+    assert [picture_layers(out, frame) for frame in (191, 215, 216, 288)] == [
+        [("W/picture/arrival", "25/48", 191), ("W/picture/interior", "23/48", None)],
+        [("W/picture/arrival", "1/48", 215), ("W/picture/interior", "47/48", None)],
+        [("W/picture/interior", None, None)],
+        [("W/picture/interior", None, 0)]]
+    for frame in (191, 215, 216):
+        assert layer(out, frame, "W/picture/interior")["clip_id"] is None
+    assert layer(out, 288, "W/picture/interior")["clip_id"] == "warm"
+
+
+# -- unknown profile effects ---------------------------------------------
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("owner, path", [
+    (lambda raw: raw["film"]["tracks"][1]["items"][0], "film/tracks[1]/items[0]"),
+    (lambda raw: raw["definitions"][4]["body"]["items"][2],
+     "definitions[4]/body/items[2]")])
+def test_unknown_profile_effect_is_refused(owner, path, enabled):
+    def change(raw):
+        owner(raw)["effects"] = [{"id": "blur", "kind": "blur", "family": "picture",
+                                 "value": linear(1), "enabled": enabled}]
+    with pytest.raises(ComposeError) as info:
+        compose(_edited(change), (0,))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        "capability", "UNSUPPORTED_EFFECT", f"{path}/effects[0]/kind")
+
+
+# -- layer order where titles, foreground and picture overlap ---------------
+
+def test_titles_draw_over_foreground_over_picture(plan):
+    # Film 100: arrival [0,192), snow [0,720) and the title [48,192) overlap.
+    assert layers(plan, 100) == [
+        ("background", "W/background/landscape"),
+        ("picture", "W/picture/arrival"),
+        ("foreground", "W/foreground/snow"),
+        ("titles", "W/titles/title")]
+    assert layer(plan, 100, "W/picture/arrival")["source_index"] == 100
+    assert plan["frames"]["100"]["layers"][-1]["placement"] == "W/titles/title"
+
+
+# -- envelope validation -------------------------------------------------
+
+BASE = f"film/extensions/{NS}"
+GLASS = f"film/tracks[2]/items[1]/extensions/{NS}"
+
+
+@pytest.mark.parametrize("mutate, path", [
+    (lambda spec: spec["effects"][0]["range"].update({"start": 0}),
+     f"{BASE}/effects[0]/range/start"),
+    (lambda spec: spec["effects"][1].update({"value": "1"}),
+     f"{BASE}/effects[1]/value"),
+    (lambda spec: spec["effects"][0]["value"]["keys"][1].update({"frame": "48"}),
+     f"{BASE}/effects[0]/value/keys[1]/frame"),
+    (lambda spec: spec["effects"][0]["value"]["keys"][1].update(
+        {"value": wire(4, 5)}),
+     f"{BASE}/effects[0]/value/keys[1]/value/unit")])
+def test_envelope_numbers_must_be_wire_rationals_in_the_right_unit(mutate, path):
+    def change(raw):
+        mutate(raw["film"]["extensions"][NS])
+    with pytest.raises(ComposeError) as info:
+        compose(_edited(change))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        "structure", "INVALID_SCHEMA", path)
+
+
+@pytest.mark.parametrize("opacity, path", [
+    (linear(3, 2), f"{GLASS}/opacity"),
+    ({"keys": [{"frame": wire(0), "value": linear(1)},
+               {"frame": wire(12), "value": linear(-1, 2)}]},
+     f"{GLASS}/opacity/keys[1]/value")])
+def test_opacity_must_stay_between_zero_and_one(opacity, path):
+    def change(raw):
+        raw["film"]["tracks"][2]["items"][1]["extensions"][NS]["opacity"] = opacity
+    with pytest.raises(ComposeError) as info:
+        compose(_edited(change))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        "structure", "INVALID_SCHEMA", path)
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda effect: effect.update({"family": "audio"}),
+    lambda effect: effect["target"].update({"scope": "placement", "id": "W/music/score"}),
+    lambda effect: effect.update({"family": "audio", "target": {"scope": "placement", "id": "W/picture/arrival"}})])
+def test_effect_family_must_match_its_target(mutate):
+    def change(raw):
+        mutate(raw["film"]["extensions"][NS]["effects"][0])
+    with pytest.raises(ComposeError) as info:
+        compose(_edited(change))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        "structure", "INVALID_SCHEMA", f"{BASE}/effects[0]/target/id")
+
+
+def test_effect_family_matching_target_still_composes():
+    def change(raw):
+        raw["film"]["extensions"][NS]["effects"].append({
+            "id": "duck", "kind": "color-grade", "family": "audio",
+            "target": {"scope": "placement", "id": "W/music/score"},
+            "range": {"start": wire(0), "duration": wire(48)},
+            "value": linear(1, 2), "enabled": True})
+    out = compose(_edited(change), (47, 48))
+    assert out["frames"]["47"]["effects"][-1] == {
+        "id": "duck", "kind": "color-grade", "family": "audio",
+        "target": {"scope": "placement", "id": "W/music/score"},
+        "local": "47", "value": "1/2", "layers": ["W/music/score"]}
+    assert [e["id"] for e in out["frames"]["48"]["effects"]] == ["grade"]
+
+
+@pytest.mark.parametrize("frame", [-1, 720])
+def test_frame_outside_the_film_is_a_diagnostic(frame):
+    with pytest.raises(ComposeError) as info:
+        compose(WINTER, (frame,))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        "time", "INVALID_TIME", "frames")
+    assert diag["actual"] == {"frame": frame}
+
+
+@pytest.mark.parametrize("handle, stage, code, suffix", [
+    (wire(0), "time", "INVALID_TIME", ""),
+    (wire(-24), "time", "INVALID_TIME", ""),
+    (wire(1, 3), "time", "INVALID_TIME", ""),
+    (wire(24, 1, "seconds"), "structure", "INVALID_SCHEMA", "/unit"),
+    (24, "structure", "INVALID_SCHEMA", "")])
+def test_handle_must_be_a_positive_whole_number_of_frames(handle, stage, code, suffix):
+    def change(raw):
+        raw["film"]["extensions"][NS]["transitions"][0]["handles"]["to"] = handle
+    with pytest.raises(ComposeError) as info:
+        compose(_edited(change))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        stage, code, f"{BASE}/transitions[0]/handles/to{suffix}")
+
+
+@pytest.mark.parametrize("handles, other", [
+    ((24, 24), "arrive-again"),   # the same cut twice
+    ((48, 48), "wider")])         # region [144,240) inside [168,216)'s reach
+def test_overlapping_transitions_on_one_track_are_diagnosed(handles, other):
+    def change(raw):
+        raw["film"]["extensions"][NS]["transitions"].append({
+            "id": other, "kind": "dissolve", "from": "W/picture/arrival",
+            "to": "W/picture/interior",
+            "handles": {"from": wire(handles[0]), "to": wire(handles[1])}})
+    with pytest.raises(ComposeError) as info:
+        compose(_edited(change))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        "structure", "INVALID_SCHEMA", f"{BASE}/transitions[1]")
+    assert diag["paths"] == [f"{BASE}/transitions[0]", f"{BASE}/transitions[1]"]
+    assert diag["actual"]["transitions"] == ["arrive", other]
+
+
+def test_transitions_on_neighbouring_cuts_of_one_track_compose():
+    # ``leave`` joins interior to departure at 480: region [456,504) does not
+    # touch [168,216).  Interior's ``warm`` now runs to body 335 and departure
+    # enters at source 24 for 216 frames, so both 24-frame handles exist.
+    def change(raw):
+        warm = raw["definitions"][4]["body"]["items"][2]
+        warm["duration"] = wire(216)
+        departure = raw["film"]["tracks"][1]["items"][2]
+        departure.update({"in": wire(24), "duration": wire(216)})
+        raw["film"]["extensions"][NS]["transitions"].append({
+            "id": "leave", "kind": "dissolve", "from": "W/picture/interior",
+            "to": "W/picture/departure",
+            "handles": {"from": wire(24), "to": wire(24)}})
+    out = compose(_edited(change), (192, 455, 456, 480, 503, 504))
+    assert [(t["id"], t["region"]) for t in out["transitions"]] == [
+        ("arrive", {"start": 168, "end": 216}),
+        ("leave", {"start": 456, "end": 504})]
+    assert [t["id"] for t in out["frames"]["192"]["transitions"]] == ["arrive"]
+    assert [t["id"] for t in out["frames"]["480"]["transitions"]] == ["leave"]
+    # Interior local 312 and 335 read ``warm`` from body 120: source 192 and 215.
+    assert picture_layers(out, 480) == [
+        ("W/picture/interior", "1/2", 192), ("W/picture/departure", "1/2", 24)]
+    assert picture_layers(out, 503) == [
+        ("W/picture/interior", "1/48", 215), ("W/picture/departure", "47/48", 47)]
+    # 455 and 504 sit outside the region: interior local 287 reads 167, and
+    # departure (in 24) reads 24 + 24 at film 504.
+    assert picture_layers(out, 455) == [("W/picture/interior", None, 167)]
+    assert picture_layers(out, 504) == [("W/picture/departure", None, 48)]
+
+
+@pytest.mark.parametrize("owner, path", [
+    (lambda raw: raw["film"]["tracks"][4], "film/tracks[4]"),
+    (lambda raw: raw["film"]["tracks"][4]["items"][0], "film/tracks[4]/items[0]"),
+    (lambda raw: raw["definitions"][0]["body"]["items"][0],
+     "definitions[0]/body/items[0]")])
+def test_compose_envelope_on_track_gap_or_body_clip_is_diagnosed(owner, path):
+    def envelope(spec):
+        def change(raw):
+            owner(raw)["extensions"] = {NS: spec}
+        return change
+    with pytest.raises(ComposeError) as info:
+        compose(_edited(envelope({"opacity": linear(1)})))
+    diag = _fault(info.value.diagnostic)
+    assert (diag["stage"], diag["code"], diag["path"]) == (
+        "structure", "INVALID_SCHEMA", f"{path}/extensions/{NS}")
+    # An envelope with no fields breaks nothing.
+    assert compose(_edited(envelope({})), (0,))["film_id"] == "W"
 
 
 def test_other_extension_namespaces_stay_inert_and_preserved():
