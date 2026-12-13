@@ -98,8 +98,8 @@ OTIO is absent: `python3 examples/portable-edit-demo/run_demo.py`
 
 ## Known limitations / required before freeze
 
-Copy of the gate in `docs/COMPATIBILITY.md`: every item below is open
-until the named source changes and the policy test still passes. Do
+Copy of the gate in `docs/COMPATIBILITY.md`: every item below is open unless
+marked fixed, until the named source changes and the policy test still passes. Do
 not claim a freeze or a release that depends on an open item.
 
 - (a) adapter pin swap between hash and exec — fixed in R1.5 (`open_timeline/adapters.py`)

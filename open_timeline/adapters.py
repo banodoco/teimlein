@@ -975,8 +975,10 @@ def _run_bounded(command, request_bytes, env, staging, timeout):
         except subprocess.TimeoutExpired:
             returncode = proc.poll()
     # The SIGKILL has been delivered and the leader reaped; poll the
-    # (now signal-0-only) group until empty, bounded at about 2 s,
-    # so success is never reported while members still live.
+    # (now signal-0-only) group until empty, bounded at about 2 s and
+    # best effort: a killed grandchild that is a zombie still counts
+    # as a member until its adoptive parent reaps it, and after the
+    # bound the run returns without error.
     _wait_group_gone(pgid)
     for thread in readers:
         thread.join(timeout=2)

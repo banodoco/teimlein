@@ -230,7 +230,7 @@ with a stated migration rule. No surface is silently dropped.
 
 ## Known limitations / required before freeze
 
-These are open items. A release or freeze claim must not be made while
+These are open items unless marked fixed. A release or freeze claim must not be made while
 an item that blocks it is open; `docs/RELEASE-CHECKLIST.md` carries the
 same list as its gate. Sources name the code that exhibits the limit.
 
@@ -240,8 +240,8 @@ same list as its gate. Sources name the code that exhibits the limit.
   runs a verified staged copy from a private temporary directory, so
   swapping the original after hashing cannot change what runs.
 - (b) a detached grandchild survives a successful run — fixed in R1.5
-  (`open_timeline/adapters.py`: `_run_bounded` kills the process group
-  on timeout or overflow, not after a normal exit). The whole process
+  (`open_timeline/adapters.py`: `_run_bounded` formerly killed the process
+  group only on timeout or overflow). The whole process
   group is now also killed after a normal exit, so a detached
   grandchild does not outlive a successful run.
 - (c) a relative admission root resolves against cwd
